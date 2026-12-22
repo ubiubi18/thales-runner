@@ -1,16 +1,20 @@
 # Thales Runner
 
-**Run one Qwen3 checkpoint on an Apple Silicon CPU or GPU. Check what got faster, what used less memory and which answers changed.**
+> **AI-assisted research · No guarantees**
+>
+> We use AI tools to help write code, design experiments and interpret results. Mistakes can slip through at any stage. We cannot guarantee correctness, performance or reproducibility. Review the code and verify the results on your own hardware before relying on them.
 
-**[Read the Qwen and DeepSeek research plan](RESEARCH_PLAN.md)** · [CPU and GPU experiments](RESEARCH_PLAN.md#4-cpu-and-gpu-research) · [How we measure progress](RESEARCH_PLAN.md#7-pursuing-the-goal)
+**How much work can a language model skip and still give the same answer?**
+
+Thales Runner explores ways to reuse calculations during inference. We compare CPU and GPU execution, measure speed and memory use, and check which predictions change.
+
+**[Research plan](RESEARCH_PLAN.md)** · [Supported models and hardware](#compatibility-and-limits) · [CPU and GPU experiments](RESEARCH_PLAN.md#4-cpu-and-gpu-research) · [How we measure progress](RESEARCH_PLAN.md#7-pursuing-the-goal)
 
 **Watch the geometry** · [The circle and the poem](#thales-logic-explained-with-a-poem) · [The globe and the tiny language model](#the-thales-globe) · [Research outlook for personal models](#training-for-your-own-task)
 
-Thales Runner reads compatible four-bit MLX weights directly. Keep the same `model.safetensors` and switch between a native C++ CPU reader, Apple Metal through MLX, and experimental direction lookup. No retraining or weight conversion is required for these paths.
-
-This is a research runner for **Qwen3-0.6B, short prompts and greedy decoding**. It supports one request or four equal-length requests together. Every benchmark returns the actual generated token IDs so you can check the answers yourself.
-
 ## Results on an M1 Max
+
+These benchmarks use the MLX Community Qwen3-0.6B Base four-bit checkpoint. Each run returns the generated token IDs so you can check the outputs.
 
 **Same 96 generated tokens, 46.2% more throughput with four streams.** In our [matched FP32 comparison](BENCHMARKS.md#fp32-control), Thales generated 514.15 tokens/s versus 351.64 through the general MLX-LM API. With one stream the gain was 24.9%, from 195.06 to 243.69 tokens/s. The four-bit file stayed unchanged. Run this mode with `--device metal --precision fp32`.
 
@@ -34,6 +38,21 @@ At default precision, Thales delivered **24.5% and 41.5% more tokens/s** than ML
 [See timing ranges, RAM, exact output comparisons and reproduction commands](BENCHMARKS.md) · [Default runs](results/gpu-lighter.json) · [FP32 runs](results/gpu-fp32-lighter.json)
 
 A separate [CPU comparison](BENCHMARKS.md#cpu-reference) found **2.28× the throughput for one stream and 3.12× for four** against MLX-LM forced onto the CPU in FP32. The native process used 47% and 46% less peak resident memory, respectively. All 96 token positions matched. These are single pairs from the original study. They say little about other optimized CPU engines.
+
+## Compatibility and limits
+
+| Current support | Details |
+|---|---|
+| Model | Qwen3-0.6B in MLX affine Q4 format. The custom Thales Q4 checkpoint uses [its own runner](https://huggingface.co/Ubiubi18/Qwen3-0.6B-Base-Thales-Q4). |
+| Hardware | Apple Silicon Macs with a native C++ CPU path or an Apple GPU using Metal through MLX. Benchmarks were recorded on an M1 Max. |
+| Generation | Greedy decoding for one prompt or four prompts of equal token length. Each sequence can contain up to 64 tokens including the completion. |
+
+Both paths read the same compatible `model.safetensors` directly without conversion or retraining. Direction lookup is experimental.
+
+- The reader validates all 704 tensor names, shapes, storage types, alignments and byte ranges, the Qwen3 configuration, and the tokenizer checksum. It accepts the ordinary MLX affine four-bit layout with BF16 scales, group size 64 and tied embeddings. `--inspect` works without a Mac.
+- The [Base](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit), [instruction](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) and [DWQ](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit-DWQ) checkpoints passed the layout check. Only Base is used in the GPU tables.
+- The CPU implementation compiles in a temporary directory on every invocation. `--device auto` prefers Metal when available. It does not time the devices first.
+- This release targets Apple Silicon. Other model sizes, general GGUF inference, CUDA, ROCm, long conversations and serving over a network are outside its scope.
 
 ## Try it
 
@@ -144,13 +163,6 @@ Our default CPU path reads packed weights across multiple requests. Our default 
 **Research outlook.** We want you to be able to teach a small Qwen or DeepSeek model your own specialty using examples you choose locally. For example, a bicycle mechanic could train on repair notes and test whether the model writes clearer troubleshooting instructions for new problems.
 
 We plan to compare a small removable adapter, conventional fine-tuning and retraining with shared Thales directions. We will measure how long learning takes and how quickly the resulting model answers, alongside its quality on the specialty and on general tasks. This release runs inference only. [See the proposed training experiments.](RESEARCH_PLAN.md#local-adaptation-and-retraining)
-
-## Compatibility and limits
-
-- The reader validates all 704 tensor names, shapes, storage types, alignments and byte ranges, the Qwen3 configuration, and the tokenizer checksum. It accepts the ordinary MLX affine four-bit layout with BF16 scales, group size 64 and tied embeddings. `--inspect` works without a Mac.
-- The [Base](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit), [instruction](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) and [DWQ](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit-DWQ) checkpoints passed the layout check. Only Base is used in the GPU tables.
-- Each prompt plus generated text must fit in 64 tokens. The CPU implementation compiles in a temporary directory on every invocation. `--device auto` prefers Metal when available. It does not time the devices first.
-- This release targets Apple Silicon. Other model sizes, general GGUF inference, CUDA, ROCm, long conversations and serving over a network are outside its scope.
 
 ## Origin and license
 
