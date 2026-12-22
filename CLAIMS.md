@@ -9,7 +9,7 @@ These entries record why we retired a conclusion or limited its scope. The origi
 | Earlier interpretation | What the comparison showed |
 |---|---|
 | A special property of the Thales circle explains the fast GPU run. | The [direct path](metal.py) does no direction lookup. With four streams, [full lookup](BENCHMARKS.md#direction-lookup) fell from 502.40 to 50.59 tokens/s and changed two of 96 token positions. The six-word poem deliberately uses proportional weights. Its reuse follows from linearity. |
-| A short replay predicts a general speed advantage. | With 24 input tokens and no prefix reuse, the [lead at eight tokens reversed at 512](BENCHMARKS.md#reply-length). At 128 tokens both intervals included parity. |
+| A short replay predicts a general speed advantage. | With 24 input tokens and no prefix reuse, the [eight-token lead faded](BENCHMARKS.md#reply-length). At 128 tokens both intervals included parity. At 512 the four-stream deficit was 8.7% in one sweep and [1.93% with a wide interval in a repeat](BENCHMARKS.md#cache-growth-at-512-tokens). |
 | The fitted 512-direction filter left just 2.70% of the vocabulary to check on unseen text. | [371 of 384 evaluation states were also used for fitting](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7950360703). Disjoint evaluation on the same texts left **26.01%** of rows eligible. Holding out entire texts left **90.33%, 94.14% and 95.59%**. The reviewer withdrew the original estimate. |
 | The CPU memory comparison demonstrates a general RAM saving. | The [single pairs](BENCHMARKS.md#cpu-reference) compared a native child process with a Python host running MLX. The process boundaries differ. |
 | A smaller custom checkpoint and the fastest direct runner have shown a combined gain. | The [fast replay](BENCHMARKS.md#fp32-control) uses ordinary MLX Community Q4. The [private Atlas conversion](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales) changes the weights and vocabulary layout. Those measurements have different baselines. |
@@ -44,7 +44,7 @@ All those calculations used the winning score in advance. Even a small eligible 
 
 ## Open questions
 
-* **Long replies.** The [cache question](BENCHMARKS.md#reply-length) concerns the 64-position step in the long replay. Would growing in larger blocks reduce copying enough to outweigh higher peak allocation? Test that separately from readback frequency and streaming latency.
+* **Long replies.** [Growing the cache in larger steps](BENCHMARKS.md#cache-growth-at-512-tokens) raised peak MLX allocation by 22% without a clear throughput win. Hold the 64-position step fixed and vary how frequently output is read. Check the first visible token as well as total elapsed time on new prompts.
 * **Training for reuse.** Can a model learn enough repeated projections to offset grouping, lookup and memory traffic on real inputs? Compare the same task quality against unrestricted training and simple grids.
 * **Vocabulary screening.** Can approximate scores plus conservative error bounds and exact rescoring improve whole-request time against a tuned direct reader? Check ties, offsets and rounding. Report every disagreement.
 * **Weight encoding.** [Atlas #7](https://github.com/ubiubi18/thales-atlas-compiler/issues/7) tracks the separate question of restricting weight triples to two lengths. A useful storage format can still be slow to decode.

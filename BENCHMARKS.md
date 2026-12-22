@@ -23,7 +23,21 @@ Positive values mean higher throughput for the direct loop. Values are geometric
 
 In a [separate check on the original 12 requests](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7952460122), the direct loop used eight model calls per request group and MLX-LM used ten. Splitting prompt processing and adding a look-ahead step back to the direct loop reproduced **76% of the elapsed-time gap for one stream and 37% for four**. The unexplained portion and the reversal at 512 tokens remain open. The two schedules also differ in streaming and batch handling.
 
-**Which cache was used?** The [reviewer raised two possibilities](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7953457672) for the slowdown. The local four-prompt extension grew the key and value cache in **64-position steps** and read the output every **eight tokens**. The [published short replay](metal.py) uses 32-position steps in `fixed()`. The long replay never queued 512 tokens before its first read. To test growth cost, change only the step size, hold the eight-token readback fixed and check both elapsed time and peak memory.
+### Cache growth at 512 tokens
+
+The [reviewer raised two possibilities](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7953457672) for the slowdown. The four-prompt extension grew the key and value cache in **64-position steps** and read output every **eight tokens**. The [published short replay](metal.py) uses 32-position steps in `fixed()`. The long replay never queued 512 tokens before its first read.
+
+In the [repeat](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7954116482) we changed the direct loop’s growth step, keeping readback fixed. We ran four 24-token prompts with 512 generated tokens per stream. We used the same public Base Q4 checkpoint, FP32 operands, MLX 0.33.0 and MLX-LM 0.32.2. Each process warmed all three paths before timing. The 12 processes covered all six orders twice. All 36 trials matched the original 2,048 output IDs.
+
+| Path | Median elapsed time | Median peak MLX allocation |
+|---|---:|---:|
+| Direct, step 64 | 4.066 s | 1,283 MiB |
+| Direct, step 256 | 3.926 s | 1,565 MiB |
+| MLX-LM API | 3.637 s | 1,123 MiB |
+
+Step 256 won six pairs and lost six. The separate medians above hide the pairing. Within each process we divided elapsed time for step 64 by time for step 256. The geometric mean gives a throughput change of **−0.03%** with a 95% interval of **−3.74% to +3.72%** from 20,000 bootstrap resamples of the 12 processes. The larger step raised median peak MLX allocation by 22%. We cannot infer total process memory from that counter.
+
+Against the API, step 64 gave **−1.93%** [−8.77%, +6.59%]. The first sweep’s 8.7% deficit did not clearly repeat. GPU utilization before trials ranged from 0% to 87%. Warm-up and order differed between studies. Neither a fixed long-reply penalty nor a benefit from larger steps is established. The linked discussion reports aggregate measurements. The original seven files cover the short replay.
 
 ## Apple GPU
 

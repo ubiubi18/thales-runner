@@ -22,7 +22,7 @@ The short replay contains 12 requests from four conversations. Each request has 
 
 **How far does that result travel?** The four-stream FP32 advantage over the API was 46.2% in throughput or 31.6% less elapsed time. Changing only synchronization gave a smaller 12.6% throughput gain. Under heavy load, synchronous execution won that comparison. These tests establish no general memory saving or improvement in answer quality.
 
-**Longer replies changed the winner.** A [separate experiment](BENCHMARKS.md#reply-length) used four new prompts without prefix reuse. By 128 output tokens the uncertainty intervals included a tie. At 512 the direct loop delivered **8.7% fewer tokens/s** than MLX-LM with four streams. Those lengths used a research extension. This release still limits each sequence to 64 tokens.
+**The short-reply advantage faded.** A [length comparison](BENCHMARKS.md#reply-length) used four new prompts without prefix reuse. By 128 output tokens the uncertainty intervals included a tie. At 512 the direct loop delivered **8.7% fewer tokens/s** than MLX-LM with four streams. A [repeat at 512](BENCHMARKS.md#cache-growth-at-512-tokens) found a smaller, uncertain gap. Increasing cache growth from 64 to 256 positions raised peak MLX allocation by 22% without a clear speed gain. Both tests used a research extension. This release limits each sequence to 64 tokens.
 
 ### Default GPU settings
 
