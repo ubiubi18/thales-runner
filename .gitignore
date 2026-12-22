@@ -1,0 +1,11 @@
+__pycache__/
+.venv/
+.DS_Store
+*.safetensors
+*.gguf
+models/
+build/
+*.idx
+*.dylib
+*.o
+.env

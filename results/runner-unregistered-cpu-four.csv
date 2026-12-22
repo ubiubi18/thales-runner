@@ -1,0 +1,2 @@
+checkpoint,mlx_device,mlx_type,pair,first,cpp_ms,mlx_ms,equal_first_guesses_of_12,equal_token_positions_of_96,cpp_peak_bytes,mlx_process_peak_bytes,cpp_token_sha256,mlx_token_sha256
+compatible-f9144e3e89ba,cpu,fp32,1,cpp,6393.72933,19932.596042,12,96,369573888,686211072,60a7f98177347fef2b2960f1cce9cba6b03de82fb9728ec05a216124ce435aaa,60a7f98177347fef2b2960f1cce9cba6b03de82fb9728ec05a216124ce435aaa
