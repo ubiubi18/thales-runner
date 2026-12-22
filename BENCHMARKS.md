@@ -6,11 +6,41 @@ Each request starts with 24 input tokens and generates exactly eight tokens, eve
 
 ## Apple GPU
 
+### Lower GPU load
+
+We compared the same [published runner](https://github.com/ubiubi18/thales-runner/tree/cbb1153c699f9d5cffbe9338db6af41d6a9c02fb) in a fresh Python 3.13 environment with MLX 0.33.0 and MLX-LM 0.32.2. The launcher waited for three utilization readings below 55% before each process. Observed readings were 10–48%, median 39%. The Mac was shared. We retained all passes, including a one-stream llama.cpp pass that fell to 66.6 tokens/s.
+
+Each stream count had four rounds with a different engine order and three measured sessions in each process. The table covers [96 timed sessions](results/gpu-lighter.json). “Same IDs” compares token positions against Thales direct in the same stream group. “Same replies” compares whole eight-token completions. All 12 first predictions agreed.
+
+| Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Thales direct | 235.17 | 408.2 | 425.1 | 557.9 | 96/96 | 12/12 |
+| 1 | MLX-LM API | 188.91 | 508.2 | 425.3 | 552.7 | 94/96 | 11/12 |
+| 1 | MLX synchronous | 143.44 | 669.3 | 424.7 | 557.8 | 96/96 | 12/12 |
+| 1 | llama.cpp Metal | 182.10 | 527.2 | 490.6 | — | 92/96 | 11/12 |
+| 4 | Thales direct | 495.10 | 193.9 | 425.6 | 634.2 | 96/96 | 12/12 |
+| 4 | MLX-LM API | 349.84 | 274.4 | 425.8 | 672.5 | 90/96 | 10/12 |
+| 4 | MLX synchronous | 442.03 | 217.2 | 424.5 | 634.2 | 96/96 | 12/12 |
+| 4 | llama.cpp Metal | 460.26 | 208.6 | 579.2 | — | 96/96 | 12/12 |
+
+**Speed.** Thales direct led all four rounds against each control at both stream counts. Its median throughput was 24.5% higher with one stream and 41.5% higher with four than MLX-LM’s general generator. Against llama.cpp the margins were 29.1% and 7.6%. Against an otherwise identical synchronous MLX loop they were 63.9% and 12.0%. The smaller four-stream margin against this loop shows how much the baseline matters.
+
+| GPU path | 1 stream, min–max tokens/s | 4 streams, min–max tokens/s |
+|---|---:|---:|
+| Thales direct | 226.4–239.5 | 458.5–503.8 |
+| MLX-LM API | 162.5–193.7 | 329.4–355.7 |
+| MLX synchronous | 117.1–155.4 | 413.0–452.4 |
+| llama.cpp Metal | 66.6–215.2 | 433.3–471.4 |
+
+**Memory.** Peak process memory was within 1 MiB of the MLX-LM generator. Compared with llama.cpp, Thales used 13.4% less peak RSS with one stream and 26.5% less with four. With four streams MLX allocator peaks were 634.2 MiB for Thales and 672.5 MiB for the generator, a 5.7% difference. With one stream Thales allocated 0.9% more. Runtime, cache and file layouts differ.
+
+**Agreement.** The output comparisons were unchanged across lighter and heavier GPU load. With four streams Thales matched every token the llama.cpp control generated. With one stream four positions in one reply differed. The [FP32 check](#fp32-control) compares all MLX paths with the native CPU.
+
 ### Clean installation under heavy GPU load
 
-We ran the [published runner](https://github.com/ubiubi18/thales-runner/tree/cbb1153c699f9d5cffbe9338db6af41d6a9c02fb) in a fresh Python 3.13 environment with MLX 0.33.0 and MLX-LM 0.32.2. The GPU was already at **98–99% utilization** before each process launched. This is a measurement of a shared Mac. A dedicated GPU can give substantially different numbers.
+We used the same clean installation. The GPU was already at **98–99% utilization** before each process launched. This is a measurement of a shared Mac. A dedicated GPU can give substantially different numbers.
 
-For each stream count we rotated the four paths through four rounds with three timed passes per process. The table covers [96 timed sessions](results/gpu-clean.json). “Same IDs” counts identical token positions against Thales direct in the same stream group. “Same replies” counts identical eight-token completions. All first predictions agreed.
+We repeated the same four-round design for [96 timed sessions](results/gpu-clean.json).
 
 | Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
 |---:|---|---:|---:|---:|---:|---:|---:|
@@ -131,14 +161,14 @@ One pair per configuration on a shared machine. The native figure covers the C++
 
 ## Reproduce
 
-Start with the [installation and model download](README.md#try-it). Within the activated virtual environment, you can rerun the MLX paths directly. The commands below request a quiet GPU. Use a threshold of 100 instead of 25 to allow the shared-load conditions above. The threshold cannot reproduce a background workload. Use a fresh output filename for each command.
+Start with the [installation and model download](README.md#try-it). Within the activated virtual environment, you can rerun the MLX paths directly. The commands below use the lower-load threshold of 55. For the heavy-load measurements the threshold was 100. For a quieter GPU use 25. The threshold cannot reproduce a background workload. Use a fresh output filename for each command.
 
 ```sh
 model=models/base/model.safetensors
 THALES_BASE_MODEL="$model" python -m unittest -v test_runner
-nice -n 10 python -m benchmarks.gpu "$model" --rounds 3 --runs 3 --idle-below 25 --out mlx-local.json
-nice -n 10 python -m benchmarks.gpu "$model" --suite fp32 --rounds 3 --runs 3 --idle-below 25 --out fp32-local.json
-nice -n 10 python -m benchmarks.gpu "$model" --suite directions --rounds 3 --runs 2 --idle-below 25 --out directions-local.json
+nice -n 10 python -m benchmarks.gpu "$model" --rounds 3 --runs 3 --idle-below 55 --out mlx-local.json
+nice -n 10 python -m benchmarks.gpu "$model" --suite fp32 --rounds 3 --runs 3 --idle-below 55 --out fp32-local.json
+nice -n 10 python -m benchmarks.gpu "$model" --suite directions --rounds 3 --runs 2 --idle-below 55 --out directions-local.json
 ```
 
 For the additional llama.cpp control, install CMake and build [the tested revision](https://github.com/ggml-org/llama.cpp/commit/ef5421c58de4dc8a16d43b920701f5e83589621c). The benchmark uses its own temporary directory for the converted file and helper executable.
@@ -155,7 +185,7 @@ cmake -S "$llama" -B "$llama/build" -DCMAKE_BUILD_TYPE=Release \
   -DLLAMA_BUILD_SERVER=OFF
 cmake --build "$llama/build" --target llama -j 3
 nice -n 10 python -m benchmarks.gpu models/base/model.safetensors --llama "$llama" \
-  --rounds 4 --runs 3 --idle-below 25 --out gpu-local.json
+  --rounds 4 --runs 3 --idle-below 55 --out gpu-local.json
 ```
 
 `--idle-below` polls the macOS GPU counter. Omit it on systems without the counter. After 30 minutes without a quiet window the launcher exits and leaves any completed sessions in the output file. Only a completed run has a `summary` section.

@@ -8,20 +8,22 @@ This is a research runner for **Qwen3-0.6B, short prompts and greedy decoding**.
 
 ## Results on an M1 Max
 
-We ran 12 short requests on a **busy GPU**. Utilization was already 98–99% before every process started. Each speed is based on 12 timed sessions including prompt processing. Memory is the median peak across four processes. Four streams show total throughput across four requests.
+**Four requests at once reached 495 tokens/s** in our short Qwen3-0.6B Base test. The standard MLX-LM generator reached 350 and llama.cpp Metal reached 460. Our fastest path uses MLX with a specialized schedule. The experimental direction tables made this workload slower.
 
-| Apple GPU path | 1 stream, tokens/s | 4 streams, tokens/s | Peak process MiB, 1 / 4 | Tokens matching Thales, 1 / 4 |
+| Apple GPU path | 1 stream, tokens/s | 4 streams, tokens/s | Peak process MiB, 1 / 4 | Same token IDs as Thales, 1 / 4 |
 |---|---:|---:|---:|---:|
-| **Thales direct** | **70.59** | **173.96** | 425 / 426 | reference |
-| MLX-LM generator | 52.62 | 98.16 | 426 / 425 | 94/96 · 90/96 |
-| Synchronous MLX loop | 51.87 | 117.04 | 425 / 425 | 96/96 · 96/96 |
-| llama.cpp Metal | 52.05 | 146.81 | 490 / 577 | 92/96 · 96/96 |
+| **Thales direct** | **235.17** | **495.10** | 425 / 426 | reference |
+| MLX-LM generator | 188.91 | 349.84 | 425 / 426 | 94/96 · 90/96 |
+| Synchronous MLX loop | 143.44 | 442.03 | 425 / 425 | 96/96 · 96/96 |
+| llama.cpp Metal | 182.10 | 460.26 | 491 / 579 | 92/96 · 96/96 |
 
-Thales used **MLX with a specialized schedule**. It processed 34.2% more tokens/s with one stream and 77.2% more with four than MLX-LM’s general generator, winning all eight round comparisons. It split the four-stream rounds 2–2 with llama.cpp. Changing the background load changed the timings substantially. The llama.cpp control uses a verified repack of the same four-bit values.
+Each session runs 12 requests and produces 96 tokens. The four-stream figure is total throughput. Speed uses the median elapsed time of 12 timed sessions per configuration, including prompt processing. Memory is the median peak across four processes. Pre-launch GPU utilization ranged from 10% to 48%. The llama.cpp control uses a verified repack of the same four-bit values.
 
-**Do the answers match?** The default GPU paths sometimes picked different tokens. With FP32 enabled, Thales and both MLX controls matched all 96 native CPU output IDs with one and four streams. These tests measure agreement. They do not score answer quality. The experimental direction lookup was slower in both modes.
+Thales delivered **24.5% and 41.5% more tokens/s** than MLX-LM’s general generator with one and four streams. Against llama.cpp the margins were **29.1% and 7.6%**. The four-stream comparison with llama.cpp split 2–2 in a [separate heavy-load test](BENCHMARKS.md#clean-installation-under-heavy-gpu-load).
 
-[See timing ranges, RAM, exact output comparisons and reproduction commands](BENCHMARKS.md) · [Raw GPU measurements](results/gpu-clean.json)
+**Do the answers match?** The default GPU paths sometimes picked different tokens. With FP32 enabled, Thales and both MLX controls matched all 96 native CPU output IDs with one and four streams. This checks output agreement. It cannot tell us which answer is more accurate.
+
+[See timing ranges, RAM, exact output comparisons and reproduction commands](BENCHMARKS.md) · [Raw GPU measurements](results/gpu-lighter.json)
 
 A separate [CPU comparison](BENCHMARKS.md#cpu-reference) found **2.28× the throughput for one stream and 3.12× for four** against MLX-LM forced onto the CPU in FP32. The native process used 47% and 46% less peak resident memory, respectively. All 96 token positions matched. These are single pairs from the original study. They say little about other optimized CPU engines.
 
