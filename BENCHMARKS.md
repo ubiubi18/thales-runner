@@ -6,7 +6,35 @@ Each request starts with 24 input tokens and generates exactly eight tokens, eve
 
 ## Apple GPU
 
-Run the [benchmark commands](#reproduce) to compare the four execution paths on your Mac. Each session records time, memory and all 96 generated IDs.
+### Clean installation under heavy GPU load
+
+We ran the [published runner](https://github.com/ubiubi18/thales-runner/tree/cbb1153c699f9d5cffbe9338db6af41d6a9c02fb) in a fresh Python 3.13 environment with MLX 0.33.0 and MLX-LM 0.32.2. The GPU was already at **98–99% utilization** before each process launched. This is a measurement of a shared Mac. A dedicated GPU can give substantially different numbers.
+
+For each stream count we rotated the four paths through four rounds with three timed passes per process. The table covers [96 timed sessions](results/gpu-clean.json). “Same IDs” counts identical token positions against Thales direct in the same stream group. “Same replies” counts identical eight-token completions. All first predictions agreed.
+
+| Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Thales direct | 70.59 | 1360.0 | 425.2 | 557.9 | 96/96 | 12/12 |
+| 1 | MLX-LM API | 52.62 | 1824.5 | 425.8 | 552.7 | 94/96 | 11/12 |
+| 1 | MLX synchronous | 51.87 | 1850.8 | 425.2 | 557.8 | 96/96 | 12/12 |
+| 1 | llama.cpp Metal | 52.05 | 1844.4 | 490.4 | — | 92/96 | 11/12 |
+| 4 | Thales direct | 173.96 | 551.8 | 426.0 | 634.2 | 96/96 | 12/12 |
+| 4 | MLX-LM API | 98.16 | 978.0 | 425.5 | 672.5 | 90/96 | 10/12 |
+| 4 | MLX synchronous | 117.04 | 820.2 | 425.1 | 634.2 | 96/96 | 12/12 |
+| 4 | llama.cpp Metal | 146.81 | 653.9 | 576.9 | — | 96/96 | 12/12 |
+
+**Speed.** Thales direct delivered 34.2% more tokens/s with one stream and 77.2% more with four than the general MLX-LM API. Its advantage over llama.cpp by pooled medians was 35.6% and 18.5%. Thales won all four rounds against llama.cpp with one stream. With four streams they won two rounds each. The overlapping timing ranges make the four-stream comparison uncertain.
+
+| GPU path | 1 stream, min–max tokens/s | 4 streams, min–max tokens/s |
+|---|---:|---:|
+| Thales direct | 58.2–74.8 | 154.1–219.4 |
+| MLX-LM API | 47.6–60.6 | 89.5–114.1 |
+| MLX synchronous | 41.8–62.6 | 107.7–123.4 |
+| llama.cpp Metal | 50.3–68.9 | 125.1–192.3 |
+
+**Memory.** Thales and the MLX-LM generator were within 1 MiB of each other in peak RSS. Thales used 13.3% less process RSS with one stream and 26.2% less with four than this llama.cpp configuration. Cache allocation differs across engines. A change of Python environment alone shifted RSS by about 142 MiB in the [initial measurements](#initial-shared-gpu-measurements).
+
+**Agreement.** Against the native CPU reference, Thales matched 92/96 token positions with one stream and 96/96 with four. llama.cpp matched 96/96 with both. The MLX-LM API matched 90/96 with both. The [FP32 control](#fp32-control) recovered all 96 for each MLX path.
 
 ### How to read the comparison
 
@@ -15,30 +43,84 @@ Run the [benchmark commands](#reproduce) to compare the four execution paths on 
 - **MLX synchronous** runs the same short loop as Thales direct with an explicit wait after every token. This isolates the effect of queueing. It is a control built with MLX, separate from the public generator.
 - **llama.cpp Metal** runs a pinned unmodified library through [a C++ token-ID harness](benchmarks/llama_metal.cpp). All 29 layers must be offloaded. It uses the library’s cache layout with 256 reserved positions per stream and selects the largest logit on the host. This setup measures that particular application of llama.cpp. Other cache sizes, samplers and versions may behave differently.
 
-The first three paths read the same 335,450,548-byte [MLX Community Qwen3-0.6B-Base-4bit file](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit/tree/f493c65c2f0ff5a5fe37cc435cf8e2f1b6e72cf7), SHA-256 `df1aeafa086693e0db298ae84a3dac272c021f82d2a446772e0d8e05b00bcaae`.
+The first three paths use BF16 scales by default and read the same 335,450,548-byte [MLX Community Qwen3-0.6B-Base-4bit file](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit/tree/f493c65c2f0ff5a5fe37cc435cf8e2f1b6e72cf7), SHA-256 `df1aeafa086693e0db298ae84a3dac272c021f82d2a446772e0d8e05b00bcaae`.
 
 The llama.cpp control uses a **different representation** of the same weights. The [local repacker](benchmarks/repack.py) copies the original four-bit codes into Q4_1 blocks. It repeats each scale and bias for two blocks of 32 and requires exact BF16 to FP16 conversion. Normalization weights are widened to FP32. We read the 372,771,360-byte GGUF back through the independent GGUF decoder and compared **all 596,049,920 reconstructed parameter values** to the source in FP32. Every value matched. Inference kernels, rounding and cache formats can still differ. The temporary GGUF is only for token-ID replay and contains no tokenizer.
 
 ### Measurement rules
 
-- Each engine gets a fresh process for each round and stream count. The launcher rotates the engine order and alternates which stream count goes first. We wait for three GPU utilization readings below 25% before starting each process. Background load can still change while it runs.
+- Each engine gets a fresh process for each round and stream count. The launcher rotates the engine order and alternates which stream count goes first. Each process records three GPU utilization samples before launch. The shared runs used a ceiling of 100%, allowing 99% load. Background load can change while it runs.
 - The timer includes prefix handling, remaining prompt evaluation, eight greedy steps, GPU synchronization and retrieval of all IDs. It excludes Python startup, validation, model loading, compilation, one warm-up session, and GGUF conversion. Tokens/s is **96 divided by median elapsed seconds**, aggregated across the requests. Four-stream throughput does not measure one user’s response latency.
 - Memory figures are the median of the process peaks across rounds. RSS includes runtime overhead and setup. MLX peaks count allocator-tracked bytes after warm-up. macOS can account for shared and mapped pages differently across engines. Neither counter alone measures all physical GPU memory. The two counters must never be added.
 - We require stable token IDs across repetitions within a path. A match counts equal positions against Thales direct in the same precision and stream count. A different first choice can change everything that comes after it. This is a reproducibility check. To measure answer quality we would need a separate evaluation with correct answers.
 
 ### FP32 control
 
-The FP32 suite keeps the packed four-bit codes and widens BF16 tensors to FP32 before generation. Compare the output IDs with the CPU reference to check whether a different precision changes a close prediction.
+We widened the small BF16 tensors to FP32 while leaving the four-bit codes packed. The GPU was already at 98–99% utilization before these sessions. Across [54 timed sessions](results/gpu-fp32-shared.json), every path matched the native CPU reference on **all 96 tokens**. This control includes the two MLX schedules and the standard MLX-LM API. llama.cpp uses different internal arithmetic and is outside this FP32 comparison.
+
+| Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Thales direct | 68.14 | 1408.9 | 434.8 | 616.8 | 96/96 | 12/12 |
+| 1 | MLX-LM API | 54.72 | 1754.3 | 433.3 | 634.4 | 96/96 | 12/12 |
+| 1 | MLX synchronous | 42.43 | 2262.6 | 434.3 | 616.8 | 96/96 | 12/12 |
+| 4 | Thales direct | 137.95 | 695.9 | 435.0 | 711.3 | 96/96 | 12/12 |
+| 4 | MLX-LM API | 93.37 | 1028.2 | 433.8 | 938.9 | 96/96 | 12/12 |
+| 4 | MLX synchronous | 181.30 | 529.5 | 434.2 | 711.3 | 96/96 | 12/12 |
+
+Thales delivered 24.5% and 47.8% higher throughput than the general MLX-LM API with one and four streams. Four-stream MLX allocations fell 24.2%. Process RSS was about 1 MiB higher. The synchronous control won the four-stream FP32 comparison, showing that queueing is workload-dependent.
 
 ### Direction lookup
 
-The direction suite compares two scope choices with direct MLX multiplication on identical requests.
+In [36 timed sessions](results/gpu-directions-shared.json) under heavy GPU load, both lookups were slower than direct multiplication. Looking up just the vocabulary projection preserved all 96 outputs. Looking up every eligible projection changed three positions with one stream and two with four. This is why the runner defaults to direct arithmetic.
+
+| Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Thales direct | 66.65 | 1440.4 | 425.6 | 557.9 | 96/96 | 12/12 |
+| 1 | Thales head lookup | 45.70 | 2100.5 | 426.2 | 557.9 | 96/96 | 12/12 |
+| 1 | Thales all lookup | 18.07 | 5312.9 | 427.0 | 557.8 | 93/96 | 10/12 |
+| 4 | Thales direct | 142.22 | 675.0 | 426.1 | 634.2 | 96/96 | 12/12 |
+| 4 | Thales head lookup | 65.53 | 1464.9 | 426.4 | 634.2 | 96/96 | 12/12 |
+| 4 | Thales all lookup | 23.11 | 4154.2 | 426.1 | 790.4 | 94/96 | 11/12 |
 
 `metal-head` replaces the large final vocabulary projection with a direction table. `metal-all` also replaces compatible internal projections. Both retain ordinary MLX multiplication for larger prefill batches. See the [geometry and kernels](metal_directions.py).
 
+### Initial shared GPU measurements
+
+The GPU was shared with another workload. This first comparison used an existing research environment with PyTorch 2.8.0 installed. Importing the MLX model stack also loaded PyTorch in this environment. A separate import check measured about 230 MiB before loading the model, versus 89 MiB in a fresh installation. **Use process memory figures only within the same setup.** The FP32 and direction tests used the fresh environment. We measured four rounds per stream count, three timed sessions per engine in each round. The MLX paths use BF16 scales and activations. llama.cpp uses the same numerical weight values with its own arithmetic. **Treat these as shared-machine measurements.** [Raw 96 sessions, including every token ID and GPU load sample](results/gpu-shared.json).
+
+| Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Thales direct | 69.76 | 1376.1 | 567.2 | 557.9 | 96/96 | 12/12 |
+| 1 | MLX-LM API | 56.06 | 1712.6 | 567.5 | 552.7 | 94/96 | 11/12 |
+| 1 | MLX synchronous | 61.75 | 1554.6 | 566.2 | 557.8 | 96/96 | 12/12 |
+| 1 | llama.cpp Metal | 59.91 | 1602.3 | 491.0 | — | 92/96 | 11/12 |
+| 4 | Thales direct | 283.13 | 339.1 | 567.4 | 634.2 | 96/96 | 12/12 |
+| 4 | MLX-LM API | 171.97 | 558.2 | 567.1 | 672.5 | 90/96 | 10/12 |
+| 4 | MLX synchronous | 185.50 | 517.5 | 567.0 | 634.2 | 96/96 | 12/12 |
+| 4 | llama.cpp Metal | 256.21 | 374.7 | 577.7 | — | 96/96 | 12/12 |
+
+Each path produced the same token IDs as its counterpart in the clean-install run.
+
+### How much did load matter?
+
+The table below gives aggregate tokens per second for each round. The load column spans the four median pre-launch GPU readings for that round. Each process contributes the median of three timed passes. Load can change after launch. In particular, the second one-stream round crossed a change in background activity.
+
+| Streams | Round | GPU before | Thales | MLX-LM API | llama.cpp | MLX synchronous |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 43–54% | 226.41 | 187.91 | 170.38 | 147.85 |
+| 1 | 2 | 42–99% | 68.41 | 56.14 | 52.31 | 65.44 |
+| 1 | 3 | 99% | 66.13 | 50.55 | 67.80 | 60.05 |
+| 1 | 4 | 99% | 69.34 | 55.21 | 52.03 | 43.74 |
+| 4 | 1 | 42–46% | 494.35 | 330.58 | 458.95 | 442.03 |
+| 4 | 2 | 43–45% | 493.69 | 351.94 | 452.94 | 443.56 |
+| 4 | 3 | 98–99% | 177.33 | 105.79 | 181.75 | 110.78 |
+| 4 | 4 | 99% | 167.09 | 100.55 | 129.30 | 113.54 |
+
+Thales beat MLX-LM’s general generator in all eight round comparisons. It beat llama.cpp in six and lost twice by about 2.5%. The speed of the same four-stream Thales path ranged from 167 to 494 tokens/s across rounds. Pooling light and heavy loads can give a median that resembles neither. Prefer comparisons within each round.
+
 ## CPU reference
 
-These are the original, separate paired measurements from the [Thales research project](https://github.com/ubiubi18/thales-atlas-compiler). The checkpoint had one extra metadata field to test recognition of an unfamiliar file. Its tensor payload matched the public Base checkpoint byte for byte. The complete file hash changed to `f9144e3e89bae25f2281325383f60a0a935cd658f739b841efdfc1bbe11bdb77`. Both paths widened BF16 scales and norms to FP32.
+These are the original, separate paired measurements from the [Thales research project](https://github.com/ubiubi18/thales-atlas-compiler). The checkpoint had one extra metadata field to test recognition of an unfamiliar file. Its tensor payload matched the public Base checkpoint byte for byte. The SHA-256 of both tensor payloads was `ecc2163a955807c7ff7ce513568066c27ad87e1bb3b626ccddf9ec131130655c`. The complete file hash changed to `f9144e3e89bae25f2281325383f60a0a935cd658f739b841efdfc1bbe11bdb77`. Both paths widened BF16 scales and norms to FP32.
 
 | Streams | Thales native CPU | MLX-LM CPU control | Peak RSS, native / MLX | Token matches |
 |---|---:|---:|---:|---:|
@@ -49,14 +131,14 @@ One pair per configuration on a shared machine. The native figure covers the C++
 
 ## Reproduce
 
-Start with the [installation and model download](README.md#try-it). Within the activated virtual environment, you can rerun the MLX paths directly. Use a fresh output filename for each command.
+Start with the [installation and model download](README.md#try-it). Within the activated virtual environment, you can rerun the MLX paths directly. The commands below request a quiet GPU. Use a threshold of 100 instead of 25 to allow the shared-load conditions above. The threshold cannot reproduce a background workload. Use a fresh output filename for each command.
 
 ```sh
 model=models/base/model.safetensors
 THALES_BASE_MODEL="$model" python -m unittest -v test_runner
-python -m benchmarks.gpu "$model" --rounds 3 --runs 3 --idle-below 25 --out mlx-local.json
-python -m benchmarks.gpu "$model" --suite fp32 --rounds 3 --runs 3 --idle-below 25 --out fp32-local.json
-python -m benchmarks.gpu "$model" --suite directions --rounds 3 --runs 2 --idle-below 25 --out directions-local.json
+nice -n 10 python -m benchmarks.gpu "$model" --rounds 3 --runs 3 --idle-below 25 --out mlx-local.json
+nice -n 10 python -m benchmarks.gpu "$model" --suite fp32 --rounds 3 --runs 3 --idle-below 25 --out fp32-local.json
+nice -n 10 python -m benchmarks.gpu "$model" --suite directions --rounds 3 --runs 2 --idle-below 25 --out directions-local.json
 ```
 
 For the additional llama.cpp control, install CMake and build [the tested revision](https://github.com/ggml-org/llama.cpp/commit/ef5421c58de4dc8a16d43b920701f5e83589621c). The benchmark uses its own temporary directory for the converted file and helper executable.
@@ -72,7 +154,7 @@ cmake -S "$llama" -B "$llama/build" -DCMAKE_BUILD_TYPE=Release \
   -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
   -DLLAMA_BUILD_SERVER=OFF
 cmake --build "$llama/build" --target llama -j 3
-python -m benchmarks.gpu models/base/model.safetensors --llama "$llama" \
+nice -n 10 python -m benchmarks.gpu models/base/model.safetensors --llama "$llama" \
   --rounds 4 --runs 3 --idle-below 25 --out gpu-local.json
 ```
 

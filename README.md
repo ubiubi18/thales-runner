@@ -8,7 +8,20 @@ This is a research runner for **Qwen3-0.6B, short prompts and greedy decoding**.
 
 ## Results on an M1 Max
 
-The [GPU comparison](BENCHMARKS.md#apple-gpu) runs Thales, the MLX-LM generator, a synchronous MLX control and llama.cpp Metal on the same 12 requests. The llama.cpp control uses a verified repack of the same four-bit values.
+We ran 12 short requests on a **busy GPU**. Utilization was already 98–99% before every process started. Each speed is based on 12 timed sessions including prompt processing. Memory is the median peak across four processes. Four streams show total throughput across four requests.
+
+| Apple GPU path | 1 stream, tokens/s | 4 streams, tokens/s | Peak process MiB, 1 / 4 | Tokens matching Thales, 1 / 4 |
+|---|---:|---:|---:|---:|
+| **Thales direct** | **70.59** | **173.96** | 425 / 426 | reference |
+| MLX-LM generator | 52.62 | 98.16 | 426 / 425 | 94/96 · 90/96 |
+| Synchronous MLX loop | 51.87 | 117.04 | 425 / 425 | 96/96 · 96/96 |
+| llama.cpp Metal | 52.05 | 146.81 | 490 / 577 | 92/96 · 96/96 |
+
+Thales used **MLX with a specialized schedule**. It processed 34.2% more tokens/s with one stream and 77.2% more with four than MLX-LM’s general generator, winning all eight round comparisons. It split the four-stream rounds 2–2 with llama.cpp. Changing the background load changed the timings substantially. The llama.cpp control uses a verified repack of the same four-bit values.
+
+**Do the answers match?** The default GPU paths sometimes picked different tokens. With FP32 enabled, Thales and both MLX controls matched all 96 native CPU output IDs with one and four streams. These tests measure agreement. They do not score answer quality. The experimental direction lookup was slower in both modes.
+
+[See timing ranges, RAM, exact output comparisons and reproduction commands](BENCHMARKS.md) · [Raw GPU measurements](results/gpu-clean.json)
 
 A separate [CPU comparison](BENCHMARKS.md#cpu-reference) found **2.28× the throughput for one stream and 3.12× for four** against MLX-LM forced onto the CPU in FP32. The native process used 47% and 46% less peak resident memory, respectively. All 96 token positions matched. These are single pairs from the original study. They say little about other optimized CPU engines.
 
@@ -85,7 +98,7 @@ The circle helps us see direction and length. The rule that lets us reuse a scor
 
 Two four-bit codes fit in one byte. Of the 256 possible pairs, one is zero and the rest fall on 145 distinct directions. The [Metal experiment](metal_directions.py) reduces each pair to its smallest integer arrow plus a multiplier. For example, `(6, 8)` becomes `2 × (3, 4)`. It computes the direction scores once per input pair and looks up the results across output rows. Each group of 64 weights still needs its own scale and offset.
 
-Doing fewer multiplications can cost more time. Building and reading tables takes memory traffic, and floating-point rounding can change a close prediction. We keep lookup optional. Try `--device cpu --kernel directions`, `--device metal --kernel metal-head` for the vocabulary projection, or `--device metal --kernel metal-all` for all eligible projections. [Run the comparison](BENCHMARKS.md#direction-lookup).
+Doing fewer multiplications can cost more time. Building and reading tables takes memory traffic, and floating-point rounding can change a close prediction. We keep lookup optional. Try `--device cpu --kernel directions`, `--device metal --kernel metal-head` for the vocabulary projection, or `--device metal --kernel metal-all` for all eligible projections. [See the measured costs](BENCHMARKS.md#direction-lookup).
 
 Our default CPU path reads packed weights across multiple requests. Our default Metal path submits dependent greedy steps without waiting for Python after every token. Both reuse identical prompt prefixes in the benchmark. These are separate optimizations from the circle experiment.
 
