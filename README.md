@@ -48,7 +48,7 @@ A separate [CPU comparison](BENCHMARKS.md#cpu-reference) found **2.28× the thro
 
 | Current support | Details |
 |---|---|
-| Model | Qwen3-0.6B in MLX affine Q4 format. The custom Thales Q4 checkpoint uses [its own runner](https://huggingface.co/Ubiubi18/Qwen3-0.6B-Base-Thales-Q4). |
+| Model | Qwen3-0.6B in MLX affine Q4 format. The Thales Q4 checkpoint is private on Hugging Face while research continues. It uses [its own CPU runner](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales). |
 | Hardware | Apple Silicon Macs with a native C++ CPU path or an Apple GPU using Metal through MLX. Benchmarks were recorded on an M1 Max. |
 | Generation | Greedy decoding for one prompt or four prompts of equal token length. Each sequence can contain up to 64 tokens including the completion. |
 

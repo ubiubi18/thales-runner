@@ -10,7 +10,7 @@ Work in [Thales Runner](https://github.com/ubiubi18/thales-runner). Start by che
 
 Our long-term scope includes **all Qwen and DeepSeek families**. Track dense models, mixtures of experts, base models, chat, reasoning, code, distillations, fine-tunes, multimodal models, embeddings and rerankers. Record evidence separately for each architecture, checkpoint, precision, task and device.
 
-Start with unchanged public weights. Measure optional preparation, compression, modified weights and retraining separately. Keep the [Thales Atlas experiments](https://github.com/ubiubi18/thales-atlas-compiler) and the [published Qwen3 checkpoint](https://huggingface.co/Ubiubi18/Qwen3-0.6B-Base-Thales-Q4) reproducible.
+Start with unchanged public weights. Measure optional preparation, compression, modified weights and retraining separately. Keep the [Thales Atlas experiments](https://github.com/ubiubi18/thales-atlas-compiler) and the [Qwen3 checkpoint experiments](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales) reproducible. The Thales Q4 checkpoint is private on Hugging Face while research continues.
 
 ## 2. What we already know
 
