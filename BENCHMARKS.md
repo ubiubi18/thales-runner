@@ -90,7 +90,9 @@ We repeated the same four-round design for [96 timed sessions](results/gpu-clean
 | 4 | MLX synchronous | 117.04 | 820.2 | 425.1 | 634.2 | 96/96 | 12/12 |
 | 4 | llama.cpp Metal | 146.81 | 653.9 | 576.9 | — | 96/96 | 12/12 |
 
-**Speed.** Thales direct delivered 34.2% more tokens/s with one stream and 77.2% more with four than the general MLX-LM API. Its advantage over llama.cpp by pooled medians was 35.6% and 18.5%. Thales won all four rounds against llama.cpp with one stream. With four streams they won two rounds each. The overlapping timing ranges make the four-stream comparison uncertain.
+**Speed under heavy load.** The four-stream replay took 552 ms with the direct loop and 978 ms with the general MLX-LM API. That is 43.6% less elapsed time for 96 tokens, or 77.2% higher aggregate throughput. With one stream the throughput gain was 34.2%. The direct loop won all four rounds against the API at each stream count. Eleven of 12 replies matched with one stream and ten with four.
+
+Against llama.cpp the pooled throughput margins were 35.6% with one stream and 18.5% with four. The direct loop won all four one-stream rounds. **The four-stream comparison split two rounds each.** Those pooled medians do not establish a repeatable four-stream advantage.
 
 | GPU path | 1 stream, min–max tokens/s | 4 streams, min–max tokens/s |
 |---|---:|---:|

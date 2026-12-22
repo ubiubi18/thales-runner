@@ -1,49 +1,45 @@
 # Thales Runner
 
-Run **Qwen3-0.6B** on an Apple Silicon CPU or GPU. Compare speed, memory and generated tokens using the same MLX affine four-bit weights. The runner supports greedy decoding with one or four streams and a **64-token limit** per sequence.
+A local command-line runner for **Qwen3-0.6B in MLX four-bit format** on Apple Silicon. It handles one prompt or four equal-length prompts, with **64 tokens per sequence** including the reply. The CPU and GPU read the same weights.
 
-[Try it](#try-it) · [Compatibility](#compatibility-and-limits) · [Benchmarks](BENCHMARKS.md) · [Research plan](RESEARCH_PLAN.md) · [Review discussion](https://github.com/ubiubi18/thales-runner/issues/1) · [Claim archive](CLAIMS.md)
+[Try it](#try-it) · [Compatibility](#compatibility-and-limits) · [Benchmarks](BENCHMARKS.md) · [Research plan](RESEARCH_PLAN.md) · [Claim archive](CLAIMS.md) · [Public review](https://github.com/ubiubi18/thales-runner/issues/1)
 
-## What helped
-
-**Scheduling saved time on short replies. Looking up directions cost time.** On an M1 Max, our direct Metal loop finished a four-stream replay in **187 ms** against **273 ms** for the MLX-LM generator. Both returned the same 96 tokens in the FP32 comparison. The [fast loop](metal.py) queues work and reads back eight tokens together. It uses no geometric lookup.
-
-For related requests on the CPU, reuse the identical part of each prompt and unpack each row of weights once for a batch. In a separate [Base Q4 comparison](https://github.com/ubiubi18/thales-atlas-compiler/blob/main/reproduce/qwen3-thales/DIRECTIONS.md#which-shortcut-paid-for-itself), four requests together with prefix reuse delivered 14.85 tokens/s. Keeping the prefix but running serially gave 10.97. Batching without saving the prefix gave 10.24.
+<a name="what-helped"></a>
 
 ## Results on an M1 Max
 
-The short replay contains 12 requests from four conversations. Each request has 24 input tokens and eight generated tokens. Both sides reuse 128 prefix positions across the replay. Times include prompt processing and collecting the answers after warm-up. They exclude loading and compilation. Four-stream rates are totals.
+**With four streams and light GPU load, the same 12 short requests took 187 ms with the direct loop and 273 ms with the MLX-LM generator.** The unrounded medians give a 31.6% reduction in elapsed time. All 96 output tokens matched. The direct loop used ordinary arithmetic and **zero direction lookups**.
 
-| Test on public MLX Community Qwen3-0.6B-Base Q4 | One stream, tokens/s | Four streams, tokens/s | Matching positions out of 96, one / four |
+The [matched FP32 comparison](BENCHMARKS.md#fp32-control) used the same public Base Q4 checkpoint and 24 input tokens plus eight generated tokens per request. Both paths reused the same 128 prefix positions. Times include prompt processing and collecting the replies after warm-up. Loading and compilation are separate.
+
+| Same 12 requests | One conversation at a time | Four at a time | Total throughput with four |
 |---|---:|---:|---:|
-| [Direct vs MLX-LM API, FP32](BENCHMARKS.md#fp32-control) | 243.69 vs 195.06 | 514.15 vs 351.64 | 96 / 96 |
-| [Queued vs synchronous, same FP32 loop](BENCHMARKS.md#fp32-control) | 243.69 vs 130.31 | 514.15 vs 456.45 | 96 / 96 |
-| [Direct vs lookup on all eligible projections, BF16](BENCHMARKS.md#direction-lookup) | 235.34 vs 45.46 | 502.40 vs 50.59 | 93 / 94 |
+| [Direct Metal loop](metal.py) | 394 ms | **187 ms** | 514.15 tokens/s |
+| MLX-LM API | 492 ms | 273 ms | 351.64 tokens/s |
+| Same direct loop, waiting after every step | 737 ms | 210 ms | 456.45 tokens/s |
 
-**How far does that result travel?** The four-stream FP32 advantage over the API was 46.2% in throughput or 31.6% less elapsed time. Changing only synchronization gave a smaller 12.6% throughput gain. Under heavy load, synchronous execution won that comparison. These tests establish no general memory saving or improvement in answer quality.
+Grouping four conversations gave us **2.11× the total throughput** of serving them one by one. The rate covers all four users together. The test did not measure the delay for a new arrival, a long chat or a network of computers.
 
-**The short-reply advantage faded.** A [length comparison](BENCHMARKS.md#reply-length) used four new prompts without prefix reuse. By 128 output tokens the uncertainty intervals included a tie. At 512 the direct loop delivered **8.7% fewer tokens/s** than MLX-LM with four streams. A [repeat at 512](BENCHMARKS.md#cache-growth-at-512-tokens) found a smaller, uncertain gap. Increasing cache growth from 64 to 256 positions raised peak MLX allocation by 22% without a clear speed gain. Both tests used a research extension. This release limits each sequence to 64 tokens.
+## Results timeline
+
+These studies entered the repository on **22 December 2026**. The latest checks come first.
+
+| Question | Measured answer |
+|---|---|
+| [Does the advantage last?](BENCHMARKS.md#reply-length) | On four new prompts without prefix reuse, the lead faded by 128 output tokens. At 512 the direct loop trailed the API by 8.7%. A [repeat](BENCHMARKS.md#cache-growth-at-512-tokens) gave an uncertain 1.93% deficit. Both used a local extension. |
+| [Would bigger cache steps help?](BENCHMARKS.md#cache-growth-at-512-tokens) | Growing by 256 positions instead of 64 won six of twelve pairs and raised peak MLX allocation by 22%. |
+| [Did direction lookup help?](BENCHMARKS.md#direction-lookup) | In the four-stream BF16 test, direct arithmetic gave 502.40 tokens/s. Full eligible lookup gave 50.59 and changed two of 96 positions. |
+| [Does the comparison depend on the other runner?](BENCHMARKS.md#lower-gpu-load) | At the default BF16 settings under lighter load, four streams gave 495.10 tokens/s versus 460.26 for llama.cpp with all 96 positions matching. Under [heavy load](BENCHMARKS.md#clean-installation-under-heavy-gpu-load) each won two rounds. |
 
 ### Default GPU settings
 
-At the default BF16 precision, direct and MLX-LM agreed at 94/96 positions with one stream and 90/96 with four. Compare FP32 first when checking outputs. The [benchmark record](BENCHMARKS.md) covers 468 timed repetitions of the short workload, including [llama.cpp and memory](BENCHMARKS.md#lower-gpu-load), [GPU load](BENCHMARKS.md#how-much-did-load-matter) and [the separate CPU control](BENCHMARKS.md#cpu-reference).
-
-> **AI-assisted research.** We use AI tools to develop and review these experiments. Performance and numerical agreement depend on the workload, software and hardware. Verify them before relying on a result.
+The default uses BF16. Compared with MLX-LM, **11 of 12 complete replies matched** with one stream and **10 of 12** with four. Use FP32 to compare identical output on the recorded prompts. Even perfect agreement leaves answer quality open. The [benchmark record](BENCHMARKS.md) separates 468 timing repetitions from the long-reply checks.
 
 ## Compatibility and limits
 
-| Current support | Details |
-|---|---|
-| Model | Qwen3-0.6B in MLX affine Q4 format. The Thales Q4 checkpoint is private on Hugging Face while research continues. It uses [its own CPU runner](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales). |
-| Hardware | Apple Silicon Macs with a native C++ CPU path or an Apple GPU using Metal through MLX. Benchmarks were recorded on an M1 Max. |
-| Generation | Greedy decoding for one prompt or four prompts of equal token length. Each sequence can contain up to 64 tokens including the completion. |
-
-Both paths read the same compatible `model.safetensors` directly without conversion or retraining. Direction lookup is experimental.
-
-- The reader validates all 704 tensor names, shapes, storage types, alignments and byte ranges, the Qwen3 configuration, and the tokenizer checksum. It accepts the ordinary MLX affine four-bit layout with BF16 scales, group size 64 and tied embeddings. `--inspect` works without a Mac.
-- The [Base](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit), [instruction](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) and [DWQ](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit-DWQ) checkpoints passed the layout check. Only Base is used in the GPU tables.
-- The CPU implementation compiles in a temporary directory on every invocation. `--device auto` prefers Metal when available. It does not time the devices first.
-- This release targets Apple Silicon. Other model sizes, general GGUF inference, CUDA, ROCm, long conversations and serving over a network are outside its scope.
+* **Models.** The [Base](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit), [instruction](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) and [DWQ](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit-DWQ) checkpoints passed the layout check. Only Base appears in the GPU tables. The private [Atlas conversion](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales) uses a separate reader.
+* **Format.** The [reader](compatibility.py) checks all 704 tensors, their layout, configuration and tokenizer checksum. It expects affine Q4, group size 64, BF16 scales and tied embeddings. `--inspect` works without a Mac.
+* **Execution.** Greedy decoding on Apple Silicon. `--device auto` prefers Metal when available. It does not time the devices. The CPU path compiles in a temporary directory on each invocation. Network serving, distributed inference and general GGUF support remain outside this release.
 
 ## Try it
 
@@ -95,67 +91,50 @@ Compare `token_sha256` across outputs. Equal hashes mean the 96 generated token 
 
 ## Thales logic, explained with a poem
 
-**Teaching example.** We deliberately gave a tiny model proportional weights. The fast Qwen3 loop above uses a different technique.
+The little [poem model](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/poem) gives three possible endings the same clues. If “sight” scores 10, doubling its weights gives “night” 20 and tripling them gives “light” 30. A separate phrase bonus makes “night” win after “say good.”
 
-> The moon is up, the stars are bright. <br>
-> I close my eyes and say good ____.
-
-A tiny model learned from [12 short poems](https://github.com/ubiubi18/thales-atlas-compiler/blob/main/reproduce/poem/poems.tsv). It has six possible endings. Three of them share the same two clues. Can we score all three with one sum?
-
-![The moving point forms a right angle. One arrow gives sight, night and light scores of 10, 20 and 30. A phrase bonus puts night ahead at 45.](assets/circle-poem.gif)
+The circle illustrates a right angle. **Linearity** explains why the scores scale. The poem was designed to have this pattern. The fast Qwen path uses batching and scheduling.
 
 <details>
-<summary>Follow the three steps side by side</summary>
+<summary>Watch the right angle, shared sum and poem</summary>
 
-<p align="center">
-  <img src="assets/05-right-angle.gif" width="32%" alt="Thales circle with a right angle, steps 3 and 4 and a diagonal of length 5">
-  <img src="assets/06-one-direction.gif" width="32%" alt="Sight, night and light point the same way, with lengths 5, 10 and 15">
-  <img src="assets/08-three-scores.gif" width="32%" alt="One calculation gives 10, doubling and tripling give 20 and 30">
+![A phrase bonus puts night ahead at 45 after three proportional rows score 10, 20 and 30.](assets/circle-poem.gif)
+
+<p>
+  <img src="assets/05-right-angle.gif" width="32%" alt="A right triangle with sides 3, 4 and 5.">
+  <img src="assets/06-one-direction.gif" width="32%" alt="Three weights point the same way.">
+  <img src="assets/08-three-scores.gif" width="32%" alt="Doubling and tripling the weights turns a score of 10 into 20 and 30.">
 </p>
 
 </details>
 
-**Where the circle comes in.** Draw a line across a circle through its center. Connect its ends to a third point anywhere else on the rim. The corner you just made is always a right angle. That is Thales’ theorem. Pythagoras then tells us that three steps right and four up make a diagonal five steps long, since `3² + 4² = 5²`.
-
-**Why the score can be reused.** Suppose the two clues from our poem are worth 2 and 1. The first arrow scores `3 × 2 + 4 × 1 = 10`. All three arrows point the same way. Double the arrow and its score doubles. Triple it and the score triples.
-
-| Possible ending | Arrow | Length | Score for the same two clues |
-|---|---|---:|---:|
-| sight | (3, 4) | 5 | 10 |
-| night | (6, 8) | 10 | 2 × 10 = 20 |
-| light | (9, 12) | 15 | 3 × 10 = 30 |
-
-Why does **night** win? The model learned that “say good” goes with “night”. A hand-set 25-point phrase bonus takes its score from 20 to 45. Doubling the weights doubles the score for the same inputs. That property is called **linearity**. It works for arrows of any length.
-
-The six-word scorer made the same choices across **1,701 combinations**. On the four-poem panel it scored choices **5.9% faster** using shared sums. That timing covers scoring with the clues already supplied. [Train it yourself and check the timings.](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/poem)
+<details>
+<summary>See the sphere example and the Qwen3 lookup experiment</summary>
 
 ## The Thales globe
 
-Spin the circle around its diameter. The rim sweeps out a sphere. Pick any point on the surface away from the two ends and join it to both ends. The angle there is still 90°.
+Spin a circle around its diameter. Its rim draws a sphere. In a separate [character model](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/thales-spheres), one byte selects three weights for the last four input positions. The first six-sphere table shown here maps `01001011` to (16, −28, −16). The [rebalanced table](https://github.com/ubiubi18/thales-atlas-compiler/blob/main/GUIDE.md#13-six-spheres) maps it to (24, −48, −48). A Cartesian grid ran just as fast and predicted better.
 
-![A right triangle rotates around a diameter. A box touches the globe at eight corners. One byte selects three signed weights and six radii share one direction.](assets/thales-globe.gif)
-
-In a separate Atlas experiment, we trained a tiny model to predict the next character in Shakespeare. Only the last four of its 16 input positions use **one byte per weight triple**. The first twelve use shared projections. Five bits pick a box and three bits pick a corner. In the first six-sphere layout shown above, `01001 011` selects `(16, −28, −16)`. In the [rebalanced layout](https://github.com/ubiubi18/thales-atlas-compiler/blob/main/GUIDE.md#13-six-spheres) the same byte selects `(24, −48, −48)`. The decoder needs the matching table.
-
-Try the input `(2, 1, −1)`. The shortest arrow `(8, −14, −8)` scores `16 − 14 + 8 = 10`. The chosen corner is twice as far along the same line, so it scores 20. Six lengths give six scores from 10 to 60.
-
-**What worked?** With a different distribution of boxes across the six spheres, one archive restored all **110,203 bytes** of the trained integer model from **25,885 bytes**. Across eight checkpoints, the rebalanced version sampled characters **1.73× as fast** as its expanded version with the same cache. A Cartesian grid ran just as fast and predicted better.
-
-[Explore the measurements and reproduce the model](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/thales-spheres) · [Open the longer animation](https://github.com/ubiubi18/thales-atlas-compiler/blob/main/assets/findings/six-spheres.gif)
+![A right triangle turns around a diameter. One byte selects a corner of a box.](assets/thales-globe.gif)
 
 ## What happens in Qwen3?
 
-Two four-bit codes fit in one byte. Of the 256 possible pairs, one is zero and the rest fall on 145 distinct directions. These are directions of the raw codes. Affine offsets can change the direction of the actual weights. The [Metal experiment](metal_directions.py) reduces each pair to its smallest integer arrow plus a multiplier. For example, `(6, 8)` becomes `2 × (3, 4)`. It computes the direction scores once per input pair and looks up the results across output rows. Each group of 64 weights still needs its own scale and offset.
+The 255 nonzero pairs of four-bit codes have 145 directions. Actual weights also have scales and offsets. Computing direction scores for each new input and reading the tables cost more time than direct arithmetic here. [Calculation and controls](CLAIMS.md#where-geometry-enters-the-runner)
 
-Doing fewer multiplications can cost more time. Building and reading tables takes memory traffic, and floating-point rounding can change a close prediction. We keep lookup optional. Try `--device cpu --kernel directions`, `--device metal --kernel metal-head` for the vocabulary projection, or `--device metal --kernel metal-all` for all eligible projections. [See the measured costs](BENCHMARKS.md#direction-lookup).
+Optional comparisons use `--device cpu --kernel directions`, `--device metal --kernel metal-head` or `--device metal --kernel metal-all`. The [4B weight table study](https://github.com/ubiubi18/thales-atlas-compiler/issues/7) is a separate encoding experiment.
 
-The [Atlas study of Qwen3-4B weight encoding](https://github.com/ubiubi18/thales-atlas-compiler/issues/7) asks a different question. Can a small table represent useful weights at a fixed storage budget? This runner has no 4B inference path.
+</details>
+
+<details>
+<summary>Research outlook for local training</summary>
 
 ## Training for your own task
 
-**Research outlook.** We want you to be able to teach a small Qwen or DeepSeek model your own specialty using examples you choose locally. For example, a bicycle mechanic could train on repair notes and test whether the model writes clearer troubleshooting instructions for new problems.
+This release runs inference only. [Local adaptation and retraining](RESEARCH_PLAN.md#local-adaptation-and-retraining) are proposals. We would compare training for shared work with ordinary fine-tuning on the same examples and evaluate both on unseen tasks.
 
-One open question is whether training for repeated directions can make inference cheaper than ordinary fine-tuning or a small adapter. Compare freely learned directions and simple grids under the same budgets. We will measure how long learning takes and how quickly the resulting model answers, alongside its quality on the specialty and on general tasks. This release runs inference only. [See the proposed training experiments.](RESEARCH_PLAN.md#local-adaptation-and-retraining)
+</details>
+
+> We used AI tools to develop and review the experiments. Check the linked trials on your workload before relying on a speed comparison.
 
 ## Origin and license
 
