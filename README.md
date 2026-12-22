@@ -4,9 +4,14 @@
 >
 > We use AI tools to help write code, design experiments and interpret results. Mistakes can slip through at any stage. We cannot guarantee correctness, performance or reproducibility. Review the code and verify the results on your own hardware before relying on them.
 
-**How much work can a language model skip and still give the same answer?**
+**One calculation for three words. One byte for three weights.**
 
-Thales Runner explores ways to reuse calculations during inference. We compare CPU and GPU execution, measure speed and memory use, and check which predictions change.
+Thales Runner explores how geometry could make language models smaller and faster on everyday computers.
+
+- **[Thales points](#thales-logic-explained-with-a-poem)** mark directions on a circle. When three words use the same input and their weight arrows point the same way, we can calculate one score and scale it for all three.
+- **[The Thales globe](#the-thales-globe)** takes that idea into 3D. In a tiny model trained to use the globe, one byte can select three weights. Its six-sphere archive was **76.5% smaller** than the expanded integer model and restored every byte exactly.
+
+**The tradeoff.** Looking up directions can cost more time and memory than doing the math directly. Restricting weights to the globe can hurt accuracy. Our fastest GPU runs below used direct arithmetic.
 
 **[Research plan](RESEARCH_PLAN.md)** · [Supported models and hardware](#compatibility-and-limits) · [CPU and GPU experiments](RESEARCH_PLAN.md#4-cpu-and-gpu-research) · [How we measure progress](RESEARCH_PLAN.md#7-pursuing-the-goal)
 
