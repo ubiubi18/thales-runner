@@ -8,7 +8,11 @@ This is a research runner for **Qwen3-0.6B, short prompts and greedy decoding**.
 
 ## Results on an M1 Max
 
-**Four requests at once reached 495 tokens/s** in our short Qwen3-0.6B Base test. The standard MLX-LM generator reached 350 and llama.cpp Metal reached 460. Our fastest path uses MLX with a specialized schedule. The experimental direction tables made this workload slower.
+**Same 96 generated tokens, 46.2% more throughput with four streams.** In our [matched FP32 comparison](BENCHMARKS.md#fp32-control), Thales generated 514.15 tokens/s versus 351.64 through the general MLX-LM API. With one stream the gain was 24.9%, from 195.06 to 243.69 tokens/s. The four-bit file stayed unchanged. Run this mode with `--device metal --precision fp32`.
+
+### Default GPU settings
+
+The default Metal path uses BF16 scales. We also included llama.cpp using a verified repack of the same four-bit values. The fastest Thales path uses MLX with a specialized schedule. The [experimental direction tables](BENCHMARKS.md#direction-lookup) made this workload slower.
 
 | Apple GPU path | 1 stream, tokens/s | 4 streams, tokens/s | Peak process MiB, 1 / 4 | Same token IDs as Thales, 1 / 4 |
 |---|---:|---:|---:|---:|
@@ -17,13 +21,13 @@ This is a research runner for **Qwen3-0.6B, short prompts and greedy decoding**.
 | Synchronous MLX loop | 143.44 | 442.03 | 425 / 425 | 96/96 · 96/96 |
 | llama.cpp Metal | 182.10 | 460.26 | 491 / 579 | 92/96 · 96/96 |
 
-Each session runs 12 requests and produces 96 tokens. The four-stream figure is total throughput. Speed uses the median elapsed time of 12 timed sessions per configuration, including prompt processing. Memory is the median peak across four processes. Pre-launch GPU utilization ranged from 10% to 48%. The llama.cpp control uses a verified repack of the same four-bit values.
+Each session runs 12 requests and produces 96 tokens. The four-stream figure is total throughput. This table uses 12 timed sessions per configuration across four processes. The FP32 comparison uses nine sessions across three processes. Speed uses median elapsed time including prompt processing. Memory is the median process peak. Pre-launch GPU utilization ranged from 10% to 48% in this table and 10% to 28% in the FP32 test. Different background loads can affect speed.
 
-Thales delivered **24.5% and 41.5% more tokens/s** than MLX-LM’s general generator with one and four streams. Against llama.cpp the margins were **29.1% and 7.6%**. The four-stream comparison with llama.cpp split 2–2 in a [separate heavy-load test](BENCHMARKS.md#clean-installation-under-heavy-gpu-load).
+At default precision, Thales delivered **24.5% and 41.5% more tokens/s** than MLX-LM’s general generator with one and four streams. Against llama.cpp the margins were **29.1% and 7.6%**. The four-stream comparison with llama.cpp split 2–2 in a [separate heavy-load test](BENCHMARKS.md#clean-installation-under-heavy-gpu-load).
 
 **Do the answers match?** The default GPU paths sometimes picked different tokens. With FP32 enabled, Thales and both MLX controls matched all 96 native CPU output IDs with one and four streams. This checks output agreement. It cannot tell us which answer is more accurate.
 
-[See timing ranges, RAM, exact output comparisons and reproduction commands](BENCHMARKS.md) · [Raw GPU measurements](results/gpu-lighter.json)
+[See timing ranges, RAM, exact output comparisons and reproduction commands](BENCHMARKS.md) · [Default runs](results/gpu-lighter.json) · [FP32 runs](results/gpu-fp32-lighter.json)
 
 A separate [CPU comparison](BENCHMARKS.md#cpu-reference) found **2.28× the throughput for one stream and 3.12× for four** against MLX-LM forced onto the CPU in FP32. The native process used 47% and 46% less peak resident memory, respectively. All 96 token positions matched. These are single pairs from the original study. They say little about other optimized CPU engines.
 
@@ -69,7 +73,8 @@ python thales_runner.py "$model" --device cpu --streams 1
 python thales_runner.py "$model" --device cpu --streams 4
 python thales_runner.py "$model" --device metal --streams 4 --runs 3
 python thales_runner.py "$model" --device metal --kernel mlx-lm --streams 4 --runs 3
-python thales_runner.py "$model" --device metal --precision fp32 --streams 4
+python thales_runner.py "$model" --device metal --precision fp32 --streams 4 --runs 3
+python thales_runner.py "$model" --device metal --kernel mlx-lm --precision fp32 --streams 4 --runs 3
 ```
 
 Compare `token_sha256` across outputs. Equal hashes mean the 96 generated token IDs matched in this test. `peak_process_mib` measures peak resident process memory. `peak_mlx_mib` measures allocations tracked by MLX. The counters overlap on unified memory, so keep them separate. [Reproduce the full comparison with llama.cpp](BENCHMARKS.md).

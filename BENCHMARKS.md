@@ -6,6 +6,8 @@ Each request starts with 24 input tokens and generates exactly eight tokens, eve
 
 ## Apple GPU
 
+The seven raw files contain 468 timed sessions across lower, heavier and mixed load. We excluded warm-ups. Repeated sessions use the same prompts. The comparison measures speed, memory and output stability on this workload. It does not evaluate 468 different tasks.
+
 ### Lower GPU load
 
 We compared the same [published runner](https://github.com/ubiubi18/thales-runner/tree/cbb1153c699f9d5cffbe9338db6af41d6a9c02fb) in a fresh Python 3.13 environment with MLX 0.33.0 and MLX-LM 0.32.2. The launcher waited for three utilization readings below 55% before each process. Observed readings were 10–48%, median 39%. The Mac was shared. We retained all passes, including a one-stream llama.cpp pass that fell to 66.6 tokens/s.
@@ -86,7 +88,28 @@ The llama.cpp control uses a **different representation** of the same weights. T
 
 ### FP32 control
 
-We widened the small BF16 tensors to FP32 while leaving the four-bit codes packed. The GPU was already at 98–99% utilization before these sessions. Across [54 timed sessions](results/gpu-fp32-shared.json), every path matched the native CPU reference on **all 96 tokens**. This control includes the two MLX schedules and the standard MLX-LM API. llama.cpp uses different internal arithmetic and is outside this FP32 comparison.
+We kept the four-bit codes packed and widened the BF16 scales, biases and normalization tensors to FP32. Every path matched all 96 native CPU token IDs in both stream modes. Each path generated exactly the same 12 eight-token replies throughout the tests. llama.cpp uses different internal arithmetic and is outside this FP32 comparison.
+
+#### Lower load
+
+Before the [54 timed sessions](results/gpu-fp32-lighter.json) the GPU readings ranged from 10% to 28%. We rotated the three paths through three rounds with three timed passes per process.
+
+| Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Thales direct | 243.69 | 393.9 | 435.2 | 616.8 | 96/96 | 12/12 |
+| 1 | MLX-LM API | 195.06 | 492.2 | 433.2 | 634.4 | 96/96 | 12/12 |
+| 1 | MLX synchronous | 130.31 | 736.7 | 434.1 | 616.8 | 96/96 | 12/12 |
+| 4 | Thales direct | 514.15 | 186.7 | 435.2 | 711.3 | 96/96 | 12/12 |
+| 4 | MLX-LM API | 351.64 | 273.0 | 433.9 | 938.9 | 96/96 | 12/12 |
+| 4 | MLX synchronous | 456.45 | 210.3 | 434.5 | 711.3 | 96/96 | 12/12 |
+
+Thales delivered **24.9% more throughput for one stream and 46.2% more for four** than the standard MLX-LM generator. It beat the synchronous MLX control by 87.0% and 12.6% respectively. All three rounds favored Thales at each stream count. Its process RSS exceeded the generator’s by 2.0 MiB and 1.3 MiB. Four-stream MLX allocator peaks were 711.3 versus 938.9 MiB, a 24.2% reduction.
+
+The comparison within this table holds arithmetic precision and output IDs constant. The BF16 and FP32 sessions took place at different times with different background load. Their absolute timings do not establish which precision is usually faster.
+
+#### Heavy load
+
+The GPU was already at 98–99% utilization before these sessions. Across [54 timed sessions](results/gpu-fp32-shared.json), every path matched the native CPU reference on **all 96 tokens**.
 
 | Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
 |---:|---|---:|---:|---:|---:|---:|---:|
@@ -100,6 +123,23 @@ We widened the small BF16 tensors to FP32 while leaving the four-bit codes packe
 Thales delivered 24.5% and 47.8% higher throughput than the general MLX-LM API with one and four streams. Four-stream MLX allocations fell 24.2%. Process RSS was about 1 MiB higher. The synchronous control won the four-stream FP32 comparison, showing that queueing is workload-dependent.
 
 ### Direction lookup
+
+#### Lower load
+
+We compared the same default BF16 path with both direction kernels. In these [36 timed sessions](results/gpu-directions-lighter.json), GPU readings before launch ranged from 10% to 25%. The fixed workload and cache settings stayed unchanged.
+
+| Streams | GPU path | Tokens/s | Median ms | Peak RSS MiB | MLX peak MiB | Same IDs | Same replies |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Thales direct | 235.34 | 407.9 | 425.6 | 557.9 | 96/96 | 12/12 |
+| 1 | Thales head lookup | 116.38 | 824.9 | 425.8 | 557.9 | 96/96 | 12/12 |
+| 1 | Thales all lookup | 45.46 | 2111.7 | 426.4 | 557.8 | 93/96 | 10/12 |
+| 4 | Thales direct | 502.40 | 191.1 | 426.0 | 634.2 | 96/96 | 12/12 |
+| 4 | Thales head lookup | 153.16 | 626.8 | 426.2 | 634.2 | 96/96 | 12/12 |
+| 4 | Thales all lookup | 50.59 | 1897.7 | 426.9 | 790.4 | 94/96 | 11/12 |
+
+The lookup kernels build and read extra tables. In the four-stream test the head-only path delivered 69.5% fewer tokens/s and broader lookup delivered 89.9% fewer than direct arithmetic. We retained a slow one-stream direct pass of about 70 tokens/s when GPU conditions changed during a round. The head-only variant kept the same token IDs. Extending lookup to internal projections changed three positions with one stream and two with four. The size of the penalty depends on the kernel and the model.
+
+#### Heavy load
 
 In [36 timed sessions](results/gpu-directions-shared.json) under heavy GPU load, both lookups were slower than direct multiplication. Looking up just the vocabulary projection preserved all 96 outputs. Looking up every eligible projection changed three positions with one stream and two with four. This is why the runner defaults to direct arithmetic.
 
