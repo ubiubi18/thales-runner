@@ -2,6 +2,8 @@
 
 **Run one Qwen3 checkpoint on an Apple Silicon CPU or GPU. Check what got faster, what used less memory and which answers changed.**
 
+**[Read the Qwen and DeepSeek research plan](RESEARCH_PLAN.md)** · [Five hypotheses](RESEARCH_PLAN.md#3-five-hypotheses) · [CPU and GPU experiments](RESEARCH_PLAN.md#4-cpu-and-gpu-research) · [How we measure progress](RESEARCH_PLAN.md#7-pursuing-the-goal)
+
 Thales Runner reads compatible four-bit MLX weights directly. Keep the same `model.safetensors` and switch between a native C++ CPU reader, Apple Metal through MLX, and experimental direction lookup. No retraining or weight conversion is required for these paths.
 
 This is a research runner for **Qwen3-0.6B, short prompts and greedy decoding**. It supports one request or four equal-length requests together. Every benchmark returns the actual generated token IDs so you can check the answers yourself.
