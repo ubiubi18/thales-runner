@@ -2,7 +2,9 @@
 
 **Run one Qwen3 checkpoint on an Apple Silicon CPU or GPU. Check what got faster, what used less memory and which answers changed.**
 
-**[Read the Qwen and DeepSeek research plan](RESEARCH_PLAN.md)** · [Five hypotheses](RESEARCH_PLAN.md#3-five-hypotheses) · [CPU and GPU experiments](RESEARCH_PLAN.md#4-cpu-and-gpu-research) · [How we measure progress](RESEARCH_PLAN.md#7-pursuing-the-goal)
+**[Read the Qwen and DeepSeek research plan](RESEARCH_PLAN.md)** · [CPU and GPU experiments](RESEARCH_PLAN.md#4-cpu-and-gpu-research) · [How we measure progress](RESEARCH_PLAN.md#7-pursuing-the-goal)
+
+**Watch the geometry** · [The circle and the poem](#thales-logic-explained-with-a-poem) · [The globe and the tiny language model](#the-thales-globe) · [Research outlook for personal models](#training-for-your-own-task)
 
 Thales Runner reads compatible four-bit MLX weights directly. Keep the same `model.safetensors` and switch between a native C++ CPU reader, Apple Metal through MLX, and experimental direction lookup. No retraining or weight conversion is required for these paths.
 
@@ -83,13 +85,23 @@ Compare `token_sha256` across outputs. Equal hashes mean the 96 generated token 
 
 ## Thales logic, explained with a poem
 
-Imagine a tiny AI finishing a rhyme. It has three possible words. Each word gets an arrow drawn with two numbers. The numbers tell you how many steps to walk right and how many to walk up.
+> The moon is up, the stars are bright. <br>
+> I close my eyes and say good ____.
+
+A tiny model learned from [12 short poems](https://github.com/ubiubi18/thales-atlas-compiler/blob/main/reproduce/poem/poems.tsv). It has six possible endings. Three of them share the same two clues. Can we score all three with one sum?
+
+![The moving point forms a right angle. One arrow gives sight, night and light scores of 10, 20 and 30. A phrase bonus puts night ahead at 45.](assets/circle-poem.gif)
+
+<details>
+<summary>Follow the three steps side by side</summary>
 
 <p align="center">
   <img src="assets/05-right-angle.gif" width="32%" alt="Thales circle with a right angle, steps 3 and 4 and a diagonal of length 5">
   <img src="assets/06-one-direction.gif" width="32%" alt="Sight, night and light point the same way, with lengths 5, 10 and 15">
   <img src="assets/08-three-scores.gif" width="32%" alt="One calculation gives 10, doubling and tripling give 20 and 30">
 </p>
+
+</details>
 
 **Where the circle comes in.** Draw a line across a circle through its center. Connect its ends to a third point anywhere else on the rim. The corner you just made is always a right angle. That is Thales’ theorem. Pythagoras then tells us that three steps right and four up make a diagonal five steps long, since `3² + 4² = 5²`.
 
@@ -101,15 +113,37 @@ Imagine a tiny AI finishing a rhyme. It has three possible words. Each word gets
 | night | (6, 8) | 10 | 2 × 10 = 20 |
 | light | (9, 12) | 15 | 3 × 10 = 30 |
 
-The circle helps us see direction and length. The rule that lets us reuse a score is **linearity**. Once the input changes we have to calculate the score again. These words and numbers illustrate the arithmetic. They are a toy example, separate from the Qwen3 benchmark.
+Why does **night** win? The model learned that “say good” goes with “night”. A hand-set 25-point phrase bonus takes its score from 20 to 45. The model was designed to share directions. **Linearity** lets us reuse the sum for the same input.
 
-### What the computer actually does
+The six-word scorer made the same choices across **1,701 combinations**. On the four-poem panel it scored choices **5.9% faster** using shared sums. That timing covers scoring with the clues already supplied. [Train it yourself and check the timings.](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/poem)
+
+## The Thales globe
+
+Spin the circle around its diameter. The rim sweeps out a sphere. Pick any point on the surface away from the two ends and join it to both ends. The angle there is still 90°.
+
+![A right triangle rotates around a diameter. A box touches the globe at eight corners. One byte selects three signed weights and six radii share one direction.](assets/thales-globe.gif)
+
+We trained a tiny model to predict the next character in Shakespeare. Some groups of three weights can be stored as **one byte**. Five bits pick a box and three bits pick a corner. In the first six-sphere layout, `01001 011` selects `(16, −28, −16)`.
+
+Try the input `(2, 1, −1)`. The shortest arrow `(8, −14, −8)` scores `16 − 14 + 8 = 10`. The chosen corner is twice as far along the same line, so it scores 20. Six lengths give six scores from 10 to 60.
+
+**What worked?** One six-sphere archive restored all **110,203 bytes** of the trained integer model from **25,885 bytes**. Across eight runs, the rebalanced version sampled characters **1.73× as fast** as its expanded version with the same cache. A Cartesian grid ran just as fast and predicted better.
+
+[Explore the measurements and reproduce the model](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/thales-spheres) · [Open the longer animation](https://github.com/ubiubi18/thales-atlas-compiler/blob/main/assets/findings/six-spheres.gif)
+
+## What happens in Qwen3?
 
 Two four-bit codes fit in one byte. Of the 256 possible pairs, one is zero and the rest fall on 145 distinct directions. The [Metal experiment](metal_directions.py) reduces each pair to its smallest integer arrow plus a multiplier. For example, `(6, 8)` becomes `2 × (3, 4)`. It computes the direction scores once per input pair and looks up the results across output rows. Each group of 64 weights still needs its own scale and offset.
 
 Doing fewer multiplications can cost more time. Building and reading tables takes memory traffic, and floating-point rounding can change a close prediction. We keep lookup optional. Try `--device cpu --kernel directions`, `--device metal --kernel metal-head` for the vocabulary projection, or `--device metal --kernel metal-all` for all eligible projections. [See the measured costs](BENCHMARKS.md#direction-lookup).
 
 Our default CPU path reads packed weights across multiple requests. Our default Metal path submits dependent greedy steps without waiting for Python after every token. Both reuse identical prompt prefixes in the benchmark. These are separate optimizations from the circle experiment.
+
+## Training for your own task
+
+**Research outlook.** We want you to be able to teach a small Qwen or DeepSeek model your own specialty using examples you choose locally. For example, a bicycle mechanic could train on repair notes and test whether the model writes clearer troubleshooting instructions for new problems.
+
+We plan to compare a small removable adapter, conventional fine-tuning and retraining with shared Thales directions. We will measure how long learning takes and how quickly the resulting model answers, alongside its quality on the specialty and on general tasks. This release runs inference only. [See the proposed training experiments.](RESEARCH_PLAN.md#local-adaptation-and-retraining)
 
 ## Compatibility and limits
 
