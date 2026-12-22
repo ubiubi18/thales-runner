@@ -2,6 +2,10 @@
 
 **Qwen and DeepSeek · CPU and GPU**
 
+[Current release](README.md) · [Measured limits](BENCHMARKS.md#reply-length) · [Retired claims](CLAIMS.md) · [Runner review](https://github.com/ubiubi18/thales-runner/issues/1) · [Atlas encoding study](https://github.com/ubiubi18/thales-atlas-compiler/issues/7)
+
+**Current priorities.** Find why the short-reply advantage disappears as replies grow. Measure batching and prefix reuse separately from arithmetic. For models trained to share work, compare unconstrained alternatives with circle and sphere designs. Choose the fastest verified implementation for the workload, even if it uses no geometry.
+
 How much work can we avoid while generating the same answer? We want ordinary computers to run stronger open models. We will start with small checkpoints, measure complete requests and make every useful result independently reproducible. Each verified improvement sets the starting point for the next round.
 
 ## 1. What we are building
@@ -10,7 +14,7 @@ Work in [Thales Runner](https://github.com/ubiubi18/thales-runner). Start by che
 
 Our long-term scope includes **all Qwen and DeepSeek families**. Track dense models, mixtures of experts, base models, chat, reasoning, code, distillations, fine-tunes, multimodal models, embeddings and rerankers. Record evidence separately for each architecture, checkpoint, precision, task and device.
 
-Start with unchanged public weights. Measure optional preparation, compression, modified weights and retraining separately. Keep the [Thales Atlas experiments](https://github.com/ubiubi18/thales-atlas-compiler) and the [Qwen3 checkpoint experiments](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales) reproducible. The Thales Q4 checkpoint is private on Hugging Face while research continues.
+Start with unchanged public weights. Measure optional preparation, compression, modified weights and retraining separately. Keep public reproduction steps separate from archived results requiring access to the [custom Qwen3 checkpoint](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales). The Thales Q4 checkpoint is private on Hugging Face while research continues.
 
 ## 2. What we already know
 
@@ -29,6 +33,12 @@ The CPU figures come from one pair per setting on a file with the same tensor da
 In a [separate four-stream Metal experiment](https://github.com/ubiubi18/thales-runner/blob/bff2c0ea57c862b1db33db95cea526863707abfe/BENCHMARKS.md#direction-lookup), direct arithmetic reached **502.40 tokens/s**, vocabulary lookup reached **153.16** and lookup throughout reached **50.59**. The last path changed two token positions. Every new shortcut must pay for its own indexing, memory traffic and synchronization.
 
 ## 3. Five hypotheses
+
+These were the original research questions. They describe proposed mechanisms. The [claim archive](CLAIMS.md) records failed explanations and what a stronger test needs to show.
+
+* **A–C remain exploratory.** Proportional weights can share a sum for a fixed input. A right triangle alone gives no speed guarantee. Quantized codes that look proportional may represent different directions after affine offsets.
+* **D needs a new baseline.** The [fitted 512-direction screen](CLAIMS.md#why-the-filter-result-changed) left 90–96% of rows eligible on whole-text holdouts even with a known winning score. Test any alternative against a tuned direct reader.
+* **E needs evidence on real outputs.** Prefer a simple delay when it predicts as well. A successful test on an artificial tone establishes that the predictor can follow that tone.
 
 Thales’ theorem gives us a right angle. Pythagoras relates the side lengths. Linearity lets us share sums. A geometric relationship can give us an exact result, a safe bound or a promising candidate. We will label which one we have. A candidate may change what we check first. Skipping work requires a valid guarantee under the selected arithmetic.
 
@@ -69,7 +79,7 @@ Group vocabulary weight rows inside a ball with center `c` and radius `r`. For i
 
 **Hypothesis.** Finding a strong candidate early can eliminate enough weight reads to speed up greedy decoding.
 
-On a pilot set, supply the true winning score in advance to estimate the maximum number of groups this bound could eliminate. Large balls may give bounds too loose to save work. If the upper limit looks useful, compare balls, boxes, partial dot products and full scoring on fresh inputs without advance knowledge. Charge for the index, bounds and search.
+Use a known winning score only to measure the best possible pruning for a fixed bound. For any runtime claim, find the threshold during execution, measure all required reads and include indexing, bound evaluation and rescoring. Separate a fitted projection filter, balls around vocabulary rows and an INT8 pass that reads every row. Calibration, validation and final testing must use separate documents.
 
 Use conservative bounds for rounding, biases and score adjustments. Evaluate ties and uncertain cases directly. Restrict this experiment to greedy selection. Sampling and full probability outputs require their own correctness argument.
 
@@ -85,7 +95,7 @@ Test D alone, E alone, both together and neither. Count wasted reads, cache evic
 
 ## 4. CPU and GPU research
 
-Profile weight movement, arithmetic, attention, vocabulary scoring, allocation and synchronization separately. Test A–E separately on each applicable device. Measure small kernels and complete requests. A CPU win can become a GPU loss.
+Profile weight movement, arithmetic, attention, vocabulary scoring, allocation and synchronization separately. Start with the fastest direct implementation. Test a hypothesis separately when it has a plausible path to a measurable saving. Measure small kernels and complete requests. A CPU win can become a GPU loss.
 
 | Track | Experiments | Main comparison |
 |---|---|---|
@@ -138,10 +148,10 @@ Start small. Reproduce the [Qwen CPU and Metal controls](https://github.com/ubiu
 | One user waits for the first token | Reduce time to first token while preserving generation speed. |
 | Four users share a busy GPU | Finish the same requests sooner while protecting the slowest users. |
 | A stronger model runs out of memory | Complete a verified workload within the available memory and latency limits. |
-| Vocabulary reads dominate | Estimate how many reads sphere bounds (D) could eliminate. Try resonance (E) if finding a strong candidate early is the obstacle. |
+| Vocabulary reads dominate | Compare a tuned direct reader with a complete INT8 pass plus exact rescoring. Charge for all reads and setup. |
 | The automatic device choice loses time | Narrow the gap to the fastest verified option after calibration and switching costs. |
 
-Prioritize the largest plausible user benefit for the effort required to test it. Reserve room for inexpensive tests of unconventional ideas, including A–E. Keep outstanding model and device coverage visible. A fast Qwen GPU result leaves DeepSeek and CPU questions open.
+Prioritize the largest plausible user benefit for the effort required to test it. Revisit a retired approach when a changed condition gives a new prediction to test. Keep outstanding model and device coverage visible. A fast Qwen GPU result leaves DeepSeek and CPU questions open.
 
 ### Reward a real improvement
 
@@ -161,7 +171,7 @@ When a model previously failed to fit, verify that it now runs within the limits
 
 Actively look for unconventional shortcuts. Spend more time in preparation, change the order of work or combine geometry and resonance. Then ask how a runner could earn the same reward without helping users.
 
-For example, resonance might predict which vocabulary group contains the winner. Geometry might then eliminate most other groups. Count the skipped groups to understand the method. Reward the time saved across the complete request, including the prediction, bounds and verification. If the checks cost more than the work they save, the method loses that round.
+For example, a fitted filter can look efficient when its evaluation examples also appear in calibration. Record overlap by document before fitting. Count the skipped groups as a diagnostic. Reward time saved across the complete request, including the prediction, bounds and verification. If the checks cost more than the work they save, the method loses that round.
 
 Test fresh prompts, genuine shared prefixes and unrelated requests. Check for unfairly warmed caches, shortened answers, omitted setup costs, lower precision, extra memory and requests left waiting. If preparation costs extra time, report how many requests it takes to break even. Keep the final evaluation separate from tuning and replace exposed test cases with fresh ones.
 

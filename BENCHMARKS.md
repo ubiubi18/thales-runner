@@ -1,8 +1,29 @@
 # Can the same short answers come back faster?
 
+**On eight-token replies, yes.** The direct Metal loop used the ordinary Q4 checkpoint and no direction lookup. The lead changed with reply length. Compare [lengths](#reply-length), [matched FP32 outputs](#fp32-control), [lookup](#direction-lookup) and the [CPU reference](#cpu-reference) separately.
+
+## Published replay
+
 We used an Apple M1 Max with 32 GiB of unified memory. Each session processes [12 fixed requests](prompts.json), four conversations with three turns each. One stream runs the conversations sequentially. Four streams process one turn from each conversation at the same time. Both modes produce **96 greedy token IDs**.
 
 Each request starts with 24 input tokens and generates exactly eight tokens, even if a stop token appears. Each follow-up has the same 16-token prefix as the previous turn. All paths reuse those 128 positions across the session. For instance, the first two turns in one conversation ask where Emma lives and what color her dog is. The common description of Emma stays in the cache.
+
+## Reply length
+
+The [follow-up reported in Runner #1](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7949365747) used the same public Base Q4 checkpoint and FP32 operands on an M1 Max. Each of four new prompts had 24 input tokens. This test disabled prefix reuse. Ten process rounds rotated the order of the direct loop and MLX-LM 0.32.2. The loop retrieved IDs in groups of eight. Each method generated the requested number of tokens even after an end token. All compared output IDs matched.
+
+| Generated tokens per request | Direct vs API, one stream | Direct vs API, four streams |
+|---:|---:|---:|
+| 8 | +27.7% [+26.4, +29.7] | +55.2% [+47.4, +63.0] |
+| 32 | +3.8% [−1.3, +7.4] | +16.1% [+14.0, +18.4] |
+| 128 | −3.3% [−7.1, +0.1] | +1.1% [−0.3, +2.4] |
+| 512 | −2.4% [−3.5, −1.1] | −8.7% [−10.6, −6.6] |
+
+Positive values mean higher throughput for the direct loop. Values are geometric means of paired speed ratios expressed as percentage changes. The 95% bootstrap intervals resample rounds. They capture timing variation on these four prompts. The last two rows required a local extension beyond the released CLI’s 64-token limit. The issue publishes the aggregate results. The seven GPU files below cover the original short replay only.
+
+In a [separate check on the original 12 requests](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7952460122), the direct loop used eight model calls per request group and MLX-LM used ten. Splitting prompt processing and adding a look-ahead step back to the direct loop reproduced **76% of the elapsed-time gap for one stream and 37% for four**. The unexplained portion and the reversal at 512 tokens remain open. The two schedules also differ in streaming and batch handling.
+
+**Which cache was used?** The [reviewer raised two possibilities](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7953457672) for the slowdown. The local four-prompt extension grew the key and value cache in **64-position steps** and read the output every **eight tokens**. The [published short replay](metal.py) uses 32-position steps in `fixed()`. The long replay never queued 512 tokens before its first read. To test growth cost, change only the step size, hold the eight-token readback fixed and check both elapsed time and peak memory.
 
 ## Apple GPU
 
