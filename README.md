@@ -1,6 +1,6 @@
 # Thales Runner
 
-A local command-line runner for **Qwen3-0.6B in MLX four-bit format** on Apple Silicon. It handles one prompt or four equal-length prompts, with **64 tokens per sequence** including the reply. The CPU and GPU read the same weights.
+Run **Qwen3-0.6B in MLX four-bit format** on an Apple Silicon CPU or GPU. The best-supported use is a batch of four short requests that are ready together. This CLI accepts one prompt or four equal-length prompts, with **64 tokens per sequence** including the reply.
 
 [Try it](#try-it) · [Compatibility](#compatibility-and-limits) · [Benchmarks](BENCHMARKS.md) · [Research plan](RESEARCH_PLAN.md) · [Claim archive](CLAIMS.md) · [Public review](https://github.com/ubiubi18/thales-runner/issues/1)
 
@@ -8,28 +8,45 @@ A local command-line runner for **Qwen3-0.6B in MLX four-bit format** on Apple S
 
 ## Results on an M1 Max
 
-**With four streams and light GPU load, the same 12 short requests took 187 ms with the direct loop and 273 ms with the MLX-LM generator.** The unrounded medians give a 31.6% reduction in elapsed time. All 96 output tokens matched. The direct loop used ordinary arithmetic and **zero direction lookups**.
+**Twelve short requests took a median of 186.7 ms with the direct Metal loop and 273.0 ms with the MLX-LM generator.** That was 31.6% less elapsed time with four streams, FP32 arithmetic and light GPU load. All 96 output tokens matched. The loop used direct arithmetic with **zero direction lookups**.
+
+On [longer replies](BENCHMARKS.md#reply-length), the lead was unclear at 128 generated tokens. At 512 the direct loop lost in one sweep and the repeat was inconclusive. These longer tests used a research extension. The published CLI is for short requests.
 
 The [matched FP32 comparison](BENCHMARKS.md#fp32-control) used the same public Base Q4 checkpoint and 24 input tokens plus eight generated tokens per request. Both paths reused the same 128 prefix positions. Times include prompt processing and collecting the replies after warm-up. Loading and compilation are separate.
 
 | Same 12 requests | One conversation at a time | Four at a time | Total throughput with four |
 |---|---:|---:|---:|
-| [Direct Metal loop](metal.py) | 394 ms | **187 ms** | 514.15 tokens/s |
-| MLX-LM API | 492 ms | 273 ms | 351.64 tokens/s |
-| Same direct loop, waiting after every step | 737 ms | 210 ms | 456.45 tokens/s |
+| [Direct Metal loop](metal.py) | 393.9 ms | **186.7 ms** | 514.15 tokens/s |
+| MLX-LM API | 492.2 ms | 273.0 ms | 351.64 tokens/s |
+| Same direct loop, waiting after every step | 736.7 ms | 210.3 ms | 456.45 tokens/s |
 
-Grouping four conversations gave us **2.11× the total throughput** of serving them one by one. The rate covers all four users together. The test did not measure the delay for a new arrival, a long chat or a network of computers.
+Grouping four conversations gave **2.11× the total throughput** of serving them one by one on the same direct path. The four-stream rate covers everyone together. The test ran locally with all requests ready. Queueing delays for arriving users and network costs remain unknown.
+
+**The fastest schedule changed under load.** At [98–99% GPU utilization before each run](BENCHMARKS.md#fp32-control), waiting after every token beat the direct loop with four streams, 529.5 vs 695.9 ms. Both still beat the general API at 1,028.2 ms.
+
+**Memory depends on what you count.** Under light load with four streams, the direct loop and MLX-LM reached 711.3 and 938.9 MiB peak MLX allocation respectively. Peak process RSS was 435.2 and 433.9 MiB. The counters overlap and cover different periods. We saw no corresponding drop in process RSS.
 
 ## Results timeline
 
-These studies entered the repository on **22 December 2026**. The latest checks come first.
+These [22 December measurements](BENCHMARKS.md) point to two useful tests when choosing an execution path.
 
 | Question | Measured answer |
 |---|---|
-| [Does the advantage last?](BENCHMARKS.md#reply-length) | On four new prompts without prefix reuse, the lead faded by 128 output tokens. At 512 the direct loop trailed the API by 8.7%. A [repeat](BENCHMARKS.md#cache-growth-at-512-tokens) gave an uncertain 1.93% deficit. Both used a local extension. |
-| [Would bigger cache steps help?](BENCHMARKS.md#cache-growth-at-512-tokens) | Growing by 256 positions instead of 64 won six of twelve pairs and raised peak MLX allocation by 22%. |
-| [Did direction lookup help?](BENCHMARKS.md#direction-lookup) | In the four-stream BF16 test, direct arithmetic gave 502.40 tokens/s. Full eligible lookup gave 50.59 and changed two of 96 positions. |
-| [Does the comparison depend on the other runner?](BENCHMARKS.md#lower-gpu-load) | At the default BF16 settings under lighter load, four streams gave 495.10 tokens/s versus 460.26 for llama.cpp with all 96 positions matching. Under [heavy load](BENCHMARKS.md#clean-installation-under-heavy-gpu-load) each won two rounds. |
+| [How much does reply length matter?](BENCHMARKS.md#reply-length) | In a separate four-prompt test without prefix reuse, the direct path gave 16.1% higher aggregate throughput than MLX-LM at four streams and 32 generated tokens per stream. At 128 it was +1.1% with a 95% interval from −0.3% to +2.4%. |
+| [Does the result transfer to another runner?](BENCHMARKS.md#lower-gpu-load) | With default BF16 settings under lighter GPU load, four streams gave 495.10 tokens/s vs 460.26 for llama.cpp with all 96 positions matching. Under [heavy load](BENCHMARKS.md#clean-installation-under-heavy-gpu-load) each won two rounds. |
+
+<details>
+<summary>Which proposed speedups fell short?</summary>
+
+<a name="what-we-ruled-out"></a>
+
+* **Direction lookup as the source of the speedup.** Direct arithmetic delivered 502.40 tokens/s in the [four-stream BF16 kernel comparison](BENCHMARKS.md#direction-lookup). Full eligible lookup gave 50.59 and changed two of 96 token positions.
+* **A reliable shortcut from the vocabulary filter.** [371 of 384 test states overlapped calibration](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7950360703). With whole texts held out, 90–96% of the rows still remained even with the winner’s score supplied in advance. Those counts cannot predict elapsed time.
+* **Growing the cache in larger steps.** The [512-token repeat](BENCHMARKS.md#cache-growth-at-512-tokens) split six wins apiece and increased peak MLX allocation by 22% with the larger step.
+
+[All retired claims](CLAIMS.md) · [Raw trials](results/)
+
+</details>
 
 ### Default GPU settings
 
@@ -37,7 +54,7 @@ The default uses BF16. Compared with MLX-LM, **11 of 12 complete replies matched
 
 ## Compatibility and limits
 
-* **Models.** The [Base](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit), [instruction](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) and [DWQ](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit-DWQ) checkpoints passed the layout check. Only Base appears in the GPU tables. The private [Atlas conversion](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales) uses a separate reader.
+* **Models.** The [Base](https://huggingface.co/mlx-community/Qwen3-0.6B-Base-4bit), [instruction](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit) and [DWQ](https://huggingface.co/mlx-community/Qwen3-0.6B-4bit-DWQ) checkpoints passed the layout check. Only Base appears in the GPU tables. The custom [Atlas conversion](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/qwen3-thales) uses a separate reader.
 * **Format.** The [reader](compatibility.py) checks all 704 tensors, their layout, configuration and tokenizer checksum. It expects affine Q4, group size 64, BF16 scales and tied embeddings. `--inspect` works without a Mac.
 * **Execution.** Greedy decoding on Apple Silicon. `--device auto` prefers Metal when available. It does not time the devices. The CPU path compiles in a temporary directory on each invocation. Network serving, distributed inference and general GGUF support remain outside this release.
 
@@ -91,6 +108,8 @@ Compare `token_sha256` across outputs. Equal hashes mean the 96 generated token 
 
 ## Thales logic, explained with a poem
 
+This example illustrates when a score can be reused. It is separate from the direct path measured above.
+
 The little [poem model](https://github.com/ubiubi18/thales-atlas-compiler/tree/main/reproduce/poem) gives three possible endings the same clues. If “sight” scores 10, doubling its weights gives “night” 20 and tripling them gives “light” 30. A separate phrase bonus makes “night” win after “say good.”
 
 The circle illustrates a right angle. **Linearity** explains why the scores scale. The poem was designed to have this pattern. The fast Qwen path uses batching and scheduling.
@@ -124,6 +143,12 @@ The 255 nonzero pairs of four-bit codes have 145 directions. Actual weights also
 Optional comparisons use `--device cpu --kernel directions`, `--device metal --kernel metal-head` or `--device metal --kernel metal-all`. The [4B weight table study](https://github.com/ubiubi18/thales-atlas-compiler/issues/7) is a separate encoding experiment.
 
 </details>
+
+## What is worth testing next?
+
+* **Short, ready batches.** Measure time to the first visible token and to the final answer as requests arrive at different times. A batch that finishes sooner can still keep the first user waiting.
+* **Compressed attention keys.** Angles near 0° and 360° should be neighbors. [Recentering and matching the rounding rule](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7964305807) closed much of an avoidable error. At 68 bytes per key excluding values, [the review](https://github.com/ubiubi18/thales-runner/issues/1#issuecomment-7965802548) found no clear quality winner over Cartesian keys. This is separate research. A useful reader must also pay for packing and lookup.
+* **Model storage.** On [Qwen3-4B-Base](https://github.com/ubiubi18/thales-atlas-compiler/issues/7#issuecomment-7992565053), independent lengths improved predictions at a fixed file size. Both length rules used the same experimental decoder, which expanded to 6.129 GB of model tensors. The 4B experiment does not add support for 4B models to this CLI.
 
 <details>
 <summary>Research outlook for local training</summary>
